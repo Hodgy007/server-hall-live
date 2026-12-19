@@ -5,13 +5,26 @@ import { SITE, LAYOUT, HALL_SERVERS, fill } from './data.js';
 import { kindOf, fmtGB, MAX_U } from './site.js';
 import { sideTexes, roughTex, topTex, topTexB, railTex, bezelTex, plinthTex, contactTex, doorTexes, doorAlphas, plateMat, drawSwFans, drawSwPorts, drawPatch, drawBlank, faceSpec } from './textures.js';
 import { rackCables, mergeGeos, cableMat } from './cabling.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+
+// The cabinet shell, door and handle are modelled in Blender (tools/blender/cabinet.py builds models/cabinet.glb):
+// bevelled frame tube with the side and roof panels set into it, a folded door rim, swing handle and hinges, with
+// ambient occlusion baked into the vertex colours. A part made of several materials comes back as one mesh per
+// material; they are merged into one geometry whose groups follow the Blender material slots.
+const CAB_MODEL = (await new GLTFLoader().loadAsync('models/cabinet.glb')).scene;
+function modelGeo(name) {
+  const geos = [];
+  CAB_MODEL.getObjectByName(name).traverse(o => { if (o.isMesh) geos.push(o.geometry); });
+  return geos.length > 1 ? mergeGeometries(geos, true) : geos[0];
+}
 
 export const racks = [], cabinets = [];
 const colGeo = new THREE.BoxGeometry(0.5, 1, 0.05); colGeo.translate(0, 0.5, 0);
 const frameGeo = new THREE.EdgesGeometry(new THREE.BoxGeometry(0.5, 0.9, 0.05)); frameGeo.translate(0, 0.45, 0);
 const frameMat = new THREE.LineBasicMaterial({ color: lc('#8299a8'), transparent: true, opacity: 0.18 });
-const darkInside = new THREE.MeshStandardMaterial({ color: 0x06080a, roughness: 0.9, metalness: 0.2 });
-const cabGeo = new THREE.BoxGeometry(RACK_W, RACK_H, RACK_D);
+const darkInside = new THREE.MeshStandardMaterial({ color: 0x06080a, roughness: 0.9, metalness: 0.2, vertexColors: true });
+const cabGeo = modelGeo('Body').translate(0, -RACK_H / 2, 0);   // groups: side, top, inside; centred like the box it replaced
 // Powder coat from different batches: a slightly cooler or warmer, lighter or darker grey, and a different sheen
 function cabinetFinish(vendor) {
   const k = vendor ? 1.3 : 0.9 + vrnd() * 0.18, h = vendor ? -0.03 : (vrnd() - 0.5) * 0.08;
@@ -24,9 +37,9 @@ for (const n of HALL_SERVERS) { if (!svByRack.has(n.rack)) svByRack.set(n.rack, 
 for (const L of LAYOUT.racks) {
   // Not every cabinet is the same: a few come from a second vendor, the rest differ in wear, tint and finish
   const vendor = vrnd() < 0.09, wear = Math.floor(vrnd() * 3), finish = cabinetFinish(vendor);
-  const sideM = new THREE.MeshStandardMaterial({ map: sideTexes[vendor ? 3 : wear], roughnessMap: roughTex, metalness: vendor ? 0.35 : 0.5, roughness: finish.rough, color: finish.color, emissive: 0x000000 });
-  const topM = new THREE.MeshStandardMaterial({ map: vendor ? topTexB : topTex, roughnessMap: roughTex, metalness: vendor ? 0.35 : 0.5, roughness: finish.rough - 0.05, color: finish.color, emissive: 0x000000 });
-  const mesh = new THREE.Mesh(cabGeo, [sideM, sideM, topM, darkInside, darkInside, darkInside]);
+  const sideM = new THREE.MeshStandardMaterial({ map: sideTexes[vendor ? 3 : wear], roughnessMap: roughTex, metalness: vendor ? 0.35 : 0.5, roughness: finish.rough, color: finish.color, emissive: 0x000000, vertexColors: true });
+  const topM = new THREE.MeshStandardMaterial({ map: vendor ? topTexB : topTex, roughnessMap: roughTex, metalness: vendor ? 0.35 : 0.5, roughness: finish.rough - 0.05, color: finish.color, emissive: 0x000000, vertexColors: true });
+  const mesh = new THREE.Mesh(cabGeo, [sideM, topM, darkInside]);
   mesh.position.set(L.x, RACK_H / 2, L.z); mesh.castShadow = mesh.receiveShadow = true; scene.add(mesh);
   // The rack's workload (for the simulation) is the one most of its servers have
   const recs = (svByRack.get(L.id) || []).sort((a, b) => a.u - b.u), votes = [0, 0, 0, 0];
@@ -313,13 +326,14 @@ scene.add(contact);
 
 // ---------- Perforated front doors, hinged on the left; the selected rack's door swings open ----------
 const DOOR_H = U_TOP + 0.01 - 0.07, DOOR_Y = 0.07 + DOOR_H / 2, DOOR_Z = FRONT + 0.03, DOOR_OPEN = -1.75;
-const doorGeo = new THREE.BoxGeometry(0.585, DOOR_H, 0.012); doorGeo.translate(0.2925, 0, 0);
-const handleGeo = new THREE.BoxGeometry(0.018, 0.22, 0.03); handleGeo.translate(0.55, 0, 0.018);
-const handleMat = new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: 0.85, roughness: 0.3 });
+// Both hinged at x = 0 and opening towards +x (the model's door is 0.585 m wide and DOOR_H tall, centred on y);
+// the handle mesh carries the hinges too
+const doorGeo = modelGeo('Door'), handleGeo = modelGeo('Handle');
+const handleMat = new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: 0.85, roughness: 0.3, vertexColors: true });
 // Instanced, one mesh per door style (three worn variants and the second vendor's); a door's matrix is only rebuilt while it moves
 const doorStyle = r => r.vendor ? 3 : r.wear;
 const doorMeshes = doorTexes.map((map, k) => {
-  const m = new THREE.InstancedMesh(doorGeo, new THREE.MeshStandardMaterial({ map, alphaMap: doorAlphas[k], transparent: true, metalness: 0.6, roughness: 0.5, side: THREE.DoubleSide }),
+  const m = new THREE.InstancedMesh(doorGeo, new THREE.MeshStandardMaterial({ map, alphaMap: doorAlphas[k], transparent: true, metalness: 0.6, roughness: 0.5, side: THREE.DoubleSide, vertexColors: true }),
     Math.max(1, racks.filter(r => doorStyle(r) === k).length));
   m.renderOrder = 1; m.count = 0;
   m.userData.aoSolid = true;   // ambient occlusion treats a door as a solid sheet (post.js)

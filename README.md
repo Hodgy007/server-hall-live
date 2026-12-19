@@ -13,7 +13,7 @@ A three.js animation of a server room that shows how the servers are performing.
 - **Cooling units** CU-1 and CU-2 sit outside the hall; they take warm air from the ceiling plenum and feed the floor: CU-1 the northern half of the hall's cold aisles, CU-2 the southern half.
 - **Uplink panel** in the east wall, where the tray spine leaves the hall for the meet-me room; its strips pulse with hall traffic.
 - **Overhead services**: ladder cable trays with fibre bundles on threaded drop rods, a fibre riser from each rack up into its tray, and a busway over each row with a tap-off box, power drop and status LED per rack (amber above 10 kW).
-- **42U cabinets at true scale**: servers at their own U positions and heights (1U to 4U, any mix in a rack; the demo puts 12 of one Dell model in each), blanking panels over every free U up to U40, an out-of-band switch in U39, a patch panel in U40 and two top-of-rack switches in U41–42. Each server shows its maker's face. **Dell PowerEdge** (1U and 2U, no bezel): a left control panel with the system health/ID and activity lights and status icons, eight NVMe carriers (light pipes, release button, hex-vented handle) standing proud of the face, a hex grille over the empty bays, the pull-out information tag (2U), and a right control panel with a green-ringed power button, USB and iDRAC Direct ports. **HPE ProLiant** (1U and 2U): the serial-label pull tab, eight Smart Carriers with their activity rings and release latches, a square-perforated vent with the status lights, and the power button, UID button, USB and iLO service port on the right; at the rear PCIe risers along the top and the OCP NIC, iLO port and two power supplies along the bottom. **Any other make, or any 3U or 4U server**: a generic chassis with handles, 3.5" carriers four across (one row in 1U up to six in 4U), the BMC port and NIC cages at the rear left and the power supplies at the right. At the rear, **blue structured cabling**: each server's out-of-band lead and up to two NIC leads drop out of their ports, run right and join a strapped bundle up the side of the cabinet, which fans out at the top to the OOB switch (U39) and the two ToR switches (NIC 1 to U42, NIC 2 to U41), each lead into the switch port its record names (the number at the end of `Ethernet1/7` or `Gi1/0/7`), or the one numbered after the server when it names none. Power cords are bundled down the other side. Pull a server out and its leads go with it. Close up the cables are drawn in full, with plugs; from the hall overview a lighter version stands in. Each rack has a **perforated front door**, so you see the LEDs through it. No two cabinets are quite alike: the powder coat varies in tint and sheen between batches, door edges, lock strips and kick plates are scuffed to different degrees, and about one rack in ten (A01, B03, F02 and others) is from a second vendor, with lighter panels, ribbed sides, a slotted roof, square-perforated doors and dark handles.
+- **42U cabinets at true scale**: servers at their own U positions and heights (1U to 4U, any mix in a rack; the demo puts 12 of one Dell model in each), blanking panels over every free U up to U40, an out-of-band switch in U39, a patch panel in U40 and two top-of-rack switches in U41–42. Each server shows its maker's face. **Dell PowerEdge** (1U and 2U, no bezel): a left control panel with the system health/ID and activity lights and status icons, eight NVMe carriers (light pipes, release button, hex-vented handle) standing proud of the face, a hex grille over the empty bays, the pull-out information tag (2U), and a right control panel with a green-ringed power button, USB and iDRAC Direct ports. **HPE ProLiant** (1U and 2U): the serial-label pull tab, eight Smart Carriers with their activity rings and release latches, a square-perforated vent with the status lights, and the power button, UID button, USB and iLO service port on the right; at the rear PCIe risers along the top and the OCP NIC, iLO port and two power supplies along the bottom. **Any other make, or any 3U or 4U server**: a generic chassis with handles, 3.5" carriers four across (one row in 1U up to six in 4U), the BMC port and NIC cages at the rear left and the power supplies at the right. At the rear, **blue structured cabling**: each server's out-of-band lead and up to two NIC leads drop out of their ports, run right and join a strapped bundle up the side of the cabinet, which fans out at the top to the OOB switch (U39) and the two ToR switches (NIC 1 to U42, NIC 2 to U41), each lead into the switch port its record names (the number at the end of `Ethernet1/7` or `Gi1/0/7`), or the one numbered after the server when it names none. Power cords are bundled down the other side. Pull a server out and its leads go with it. Close up the cables are drawn in full, with plugs; from the hall overview a lighter version stands in. The **cabinets are modelled in Blender** (see [The cabinet model](#the-cabinet-model)): a welded frame of bevelled steel tube with the side and roof panels set into it, and a **perforated front door** in a folded rim, on three hinges with a swing handle, so you see the LEDs through it. Ambient occlusion baked in Blender darkens the seams, recesses and the inside of the door rim. No two cabinets are quite alike: the powder coat varies in tint and sheen between batches, door edges, lock strips and kick plates are scuffed to different degrees, and about one rack in ten (A01, B03, F02 and others) is from a second vendor, with lighter panels, ribbed sides, a slotted roof, square-perforated doors and dark handles.
 - **Glow**: LEDs, port lights and light fixtures bloom softly; steel panels and rails pick up soft reflections from an environment map.
 - **Light column on each rack**: height and colour show CPU load, or inlet air temperature when you switch the colour mode.
 - **Server LEDs**: activity lights blink faster under load; status lights go amber for a warning and flash red when critical. The colour tab beside each server (see **Colour racks by** below) flashes red with them.
@@ -244,7 +244,7 @@ python3 -m http.server 8000
 # then open http://localhost:8000
 ```
 
-Everything the page needs is in the repository, so it also works on a network without internet access: three.js 0.169.0 and the add-ons it uses (OrbitControls, RoomEnvironment, EffectComposer, GTAOPass, UnrealBloomPass, OutputPass and their dependencies) are in `vendor/three` (MIT licence) and load through an import map, and the Barlow Condensed and IBM Plex Mono fonts are in `vendor/fonts` (SIL Open Font License).
+Everything the page needs is in the repository, so it also works on a network without internet access: three.js 0.169.0 and the add-ons it uses (OrbitControls, RoomEnvironment, GLTFLoader, EffectComposer, GTAOPass, UnrealBloomPass, OutputPass and their dependencies) are in `vendor/three` (MIT licence) and load through an import map, and the Barlow Condensed and IBM Plex Mono fonts are in `vendor/fonts` (SIL Open Font License).
 
 **Graphics** in Controls picks how much the page draws; the page reloads to apply it, and this browser remembers the choice:
 
@@ -253,6 +253,18 @@ Everything the page needs is in the repository, so it also works on a network wi
 - **Low**, for slow machines: Medium without shadows or the glow round LEDs and lights, drawn at one pixel per screen pixel on high-density displays.
 
 `?quality=low`, `medium` or `high` in the address overrides the choice for that visit.
+
+## The cabinet model
+
+The cabinet shell, door, handle and hinges come from `models/cabinet.glb`, which `tools/blender/cabinet.py` builds and exports. The script is the source: change it and run it again rather than editing the GLB. It needs Blender 4.2 or later, run as Blender itself or as the `bpy` package from PyPI:
+
+```sh
+blender --background --python tools/blender/cabinet.py
+# or, without a Blender install
+pip install bpy && python tools/blender/cabinet.py
+```
+
+It builds three meshes at true size (the frame and panels with bevels and boolean cut-outs, the door with its rim, and the handle with the hinges), lays out their UVs so the canvas-drawn textures in `js/textures.js` land where they did on the old boxes, bakes ambient occlusion into the vertex colours with Cycles and writes the GLB (about 230 KB, some 3,600 triangles a cabinet). `js/racks.js` loads it once and gives every cabinet its own materials as before, so the wear, tint, second-vendor finish and heat glow still vary from rack to rack. The cabinet's sizes are set at the top of the script and must match `js/site.js` and `js/core.js`.
 
 ## Tests
 
@@ -296,7 +308,7 @@ node --test
 | `js/state.js` | Shared mutable state: world inputs, hall totals, selection, the pulled-out server |
 | `js/textures.js` | Canvas-drawn textures for cabinets (worn and second-vendor variants), doors and rack-mounted hardware; server faces by maker and height |
 | `js/cabling.js` | Structured cabling at the rack rears, built per cabinet from its servers |
-| `js/racks.js` | Cabinets, servers, switches, panels, doors, selection outline and inventory highlight |
+| `js/racks.js` | Cabinets (from `models/cabinet.glb`), servers, switches, panels, doors, selection outline and inventory highlight |
 | `js/hall.js` | Tiled floor and vented tiles, walls, ceiling, hot-aisle containment, trays, risers, busway, uplink panel |
 | `js/lights.js` | Ceiling fixtures and their light baked into a grid at start-up, shadow-casting lights that follow the viewed aisle, light shafts in the haze |
 | `js/thermal.js` | Thermal camera: the air-temperature field, per-server surface temperatures and the false-colour material |
@@ -310,4 +322,6 @@ node --test
 | `js/faults.js` | Hardware fault state and descriptions read by the panels |
 | `js/live.js` | Polls the optional telemetry feed and applies it over the simulation |
 | `js/main.js` | Wiring, picking, search, deep links, boot and the frame loop |
+| `models/cabinet.glb` | The cabinet shell, door, handle and hinges, built by `tools/blender/cabinet.py` |
+| `tools/blender/cabinet.py` | Blender script that models the cabinet, bakes its ambient occlusion and exports the GLB |
 | `vendor/` | three.js and the fonts, served with the page |
