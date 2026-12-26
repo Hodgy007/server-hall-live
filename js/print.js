@@ -10,9 +10,10 @@ const cell = (tag, text, cls, rowspan) => { const c = document.createElement(tag
 export function elevationRows(r) {
   const id = r.id.toLowerCase(), at = new Map(r.servers.map(sv => [sv.u + sv.h - 1, sv])), rows = [];
   for (let u = 42; u >= 1;) {
-    if (u === 42 || u === 41) { rows.push({ u, span: 1, kind: 'fixed', host: `tor-${id}-${u === 42 ? 'a' : 'b'}`, model: 'Top-of-rack switch', serial: '' }); u--; continue; }
-    if (u === 40) { rows.push({ u, span: 1, kind: 'fixed', host: `pp-${id}`, model: 'Patch panel, 48-port LC fibre', serial: '' }); u--; continue; }
-    if (u === 39) { rows.push({ u, span: 1, kind: 'fixed', host: `oob-${id}`, model: 'Out-of-band switch', serial: '' }); u--; continue; }
+    if (r.reserved.has(u)) {
+      const [host, model] = { 42: [`tor-${id}-a`, 'Top-of-rack switch'], 41: [`tor-${id}-b`, 'Top-of-rack switch'], 40: [`pp-${id}`, 'Patch panel, 48-port LC fibre'], 39: [`oob-${id}`, 'Out-of-band switch'] }[u] || ['Reserved', ''];
+      rows.push({ u, span: 1, kind: 'fixed', host, model, serial: '' }); u--; continue;
+    }
     const sv = at.get(u);
     if (sv) { rows.push({ u, span: sv.h, kind: 'server', host: sv.host, model: sv.model, serial: sv.rec.serial || '' }); u -= sv.h; continue; }
     rows.push({ u, span: 1, kind: 'empty', host: 'Empty', model: '', serial: '' }); u--;

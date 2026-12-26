@@ -2,13 +2,13 @@
 // fill level, role, manufacturer, model and age. Fill is one value per rack. For the other four every server has its
 // own value (a category, or its age) and a rack is the mix of what it holds, since most racks hold more than one
 // model and role. Categories beyond the first few share an "Other" colour so the legend stays short.
-import { MAX_U } from './site.js';
+import { CAB_U, DEFAULT_LIMITS } from './site.js';
 
 export const BY = [
   { id: 'fill', label: 'Fill' }, { id: 'role', label: 'Role' }, { id: 'maker', label: 'Make' },
   { id: 'model', label: 'Model' }, { id: 'age', label: 'Age' }
 ];
-// Scales for the two numeric modes: [value, colour]. Fill is the share of the usable U (1–38) that servers take;
+// Scales for the two numeric modes: [value, colour]. Fill is the share of the usable U (those not reserved) that servers take;
 // age is the years since the oldest server in the rack went into service.
 export const FILL_STOPS = [[0, '#2f4d63'], [0.5, '#2a8fbf'], [1, '#9be7ff']];
 export const AGE_STOPS = [[0, '#2a8fbf'], [2, '#3fcf8e'], [4, '#f2b441'], [6, '#ff5a4f']];
@@ -36,7 +36,7 @@ export function ageYears(installed, now = new Date()) {
 
 // ---------- Values for one rack ----------
 export const usedU = servers => servers.reduce((t, s) => t + s.h, 0);
-export const fillOf = servers => Math.min(1, usedU(servers) / MAX_U);
+export const fillOf = (servers, usable = CAB_U - DEFAULT_LIMITS.reserved.length) => usable > 0 ? Math.min(1, usedU(servers) / usable) : 1;
 export function oldest(servers, now) {
   let best = null;
   for (const s of servers) { const a = ageYears(s.installed, now); if (a !== null && (best === null || a > best)) best = a; }

@@ -2,11 +2,13 @@
 // cold aisle, rears the hot aisle.
 import { THREE, scene, lc, COL, rnd, vrnd, labelTex, RACK_W, RACK_H, RACK_D, KINDS, U, U0, U_TOP, FRONT, uY, plateH, ease, reduceMotion } from './core.js';
 import { SITE, LAYOUT, HALL_SERVERS, fill } from './data.js';
-import { kindOf, fmtGB, MAX_U } from './site.js';
+import { kindOf, fmtGB, CAB_U } from './site.js';
 import { sideTexes, roughTex, topTex, topTexB, railTex, bezelTex, plinthTex, contactTex, doorTexes, doorAlphas, plateMat, drawSwFans, drawSwPorts, drawPatch, drawBlank, faceSpec } from './textures.js';
 import { rackCables, mergeGeos, cableMat } from './cabling.js';
 
 export const racks = [], cabinets = [];
+// Which figures are real or simulated rather than missing: all of them, until a live feed says otherwise (sim.js)
+const HAS_ALL = { load: true, mem: true, memUsed: true, temp: true, power: true, net: true, inlet: true, exhaust: true };
 const colGeo = new THREE.BoxGeometry(0.5, 1, 0.05); colGeo.translate(0, 0.5, 0);
 const frameGeo = new THREE.EdgesGeometry(new THREE.BoxGeometry(0.5, 0.9, 0.05)); frameGeo.translate(0, 0.45, 0);
 const frameMat = new THREE.LineBasicMaterial({ color: lc('#8299a8'), transparent: true, opacity: 0.18 });
@@ -33,7 +35,10 @@ for (const L of LAYOUT.racks) {
   recs.forEach(n => votes[kindOf(n.role)]++);
   const kind = recs.length ? votes.indexOf(Math.max(...votes)) : 1, prof = KINDS[kind];
   const r = {
-    id: L.id, kind, prof, row: L.row, end: L.end, x: L.x, z: L.z, face: L.face, mesh, mats: [sideM, topM], vendor, wear, finish: finish.color, recs,
+    id: L.id, kw: L.kw, reserved: new Set(L.reserved), usable: CAB_U - L.reserved.length, has: HAS_ALL, silent: false,
+    // the fixtures in the units the hall's standard fit-out gives them, where this rack reserves those units
+    tor: [42, 41].map(u => L.reserved.includes(u)), patch: L.reserved.includes(40), oob: L.reserved.includes(39),
+    kind, prof, row: L.row, end: L.end, x: L.x, z: L.z, face: L.face, mesh, mats: [sideM, topM], vendor, wear, finish: finish.color, recs,
     phase: rnd() * 20, base: prof.base + (rnd() - 0.5) * 0.18, memBase: rnd() * 0.18, inletOffset: (rnd() - 0.5) * 1.2,
     demand: 0.4, load: 0.4, mem: 0.5, inlet: 20, exhaust: 30, power: 0, swPower: 0, net: 0, cpuLvl: 0, tLvl: 0, svLvl: 0, status: 0, svWarn: 0, svCrit: 0,
     hist: [], ihist: [], pktAcc: 0, leds: []
@@ -96,7 +101,10 @@ function mount(mesh, i, r, side, y, dz, x, store) {
   mesh.setMatrixAt(i, m4); if (store) store.push(m4.clone());
 }
 // What a server's record says, as the panels show it
-const coresText = c => c.sockets > 1 ? `${c.cores} cores each${c.ghz ? ` at ${c.ghz} GHz` : ''}, ${c.cores * c.sockets} in total` : `${c.cores} cores${c.ghz ? ` at ${c.ghz} GHz` : ''}`;
+const coresText = ({ cpu: c, known: k }) => {
+  const n = k.cores ? c.cores + ' cores' : 'cores not recorded', at = c.ghz ? ` at ${c.ghz} GHz` : '';
+  return !k.sockets ? `${n}${k.cores ? ' per socket' : ''}${at} · socket count not recorded` : c.sockets > 1 && k.cores ? `${n} each${at}, ${c.cores * c.sockets} in total` : n + at;
+};
 const diskText = d => `${d.count > 1 ? d.count + '× ' : ''}${d.sizeGB ? fmtGB(d.sizeGB) + ' ' : ''}${d.type || 'disk'}`;
 // The switch port a link goes to: the number at the end of its record's port name, else the one numbered after the server
 const portNo = (name, fallback) => { const m = /(\d+)\s*$/.exec(name || ''); const n = m ? +m[1] : 0; return n >= 1 && n <= 48 ? n : fallback; };
@@ -110,18 +118,18 @@ for (const r of racks) {
     const sv = {
       r, s, idx: allServers.length, rec: n, face, u: n.u, h: n.h, y: uY(n.u, n.h), host: n.host,
       bias: 0.75 + rnd() * 0.5, memBias: 0.85 + rnd() * 0.3, phase: rnd() * 20, load: 0.4, stressLeft: 0, stressAmp: 0, hist: [],
-      mem: 0.5, temp: 45, rpm: 4000, power: 500, net: 0, cLvl: 0, tLvl: 0, status: 0, diskUsed: 0.25 + rnd() * 0.5,
-      serial: n.serial || '—', installed: n.installed || '—', os: [n.os || 'Operating system not recorded', n.kernel], model: n.model,
+      has: HAS_ALL, silent: false, mem: 0.5, temp: 45, rpm: 4000, power: 500, net: 0, cLvl: 0, tLvl: 0, status: 0, diskUsed: 0.25 + rnd() * 0.5,
+      serial: n.serial || 'not recorded', installed: n.installed || 'date not recorded', os: [n.os || 'Operating system not recorded', n.kernel], model: n.model,
       spec: { u: n.h, family: face.family, sockets: c.sockets, vendor: c.vendor, dimms: n.memory.dimms, channels: n.memory.channels, cores: c.cores, ghz: c.ghz, w: n.power,
         key: [face.key, c.sockets, c.vendor, n.memory.dimms, c.cores > 64].join('|') },
-      cpu: `${c.sockets}× ${c.model}`, cpuNote: coresText(c), memGB: n.memory.gb,
+      cpuText: n.known.cpu ? `${n.known.sockets ? c.sockets + '× ' : ''}${c.model}` : '', cpuNote: coresText(n), memGB: n.memory.gb,
       drives: n.localDisks.length ? n.localDisks.map(diskText).join(' + ') : 'No local disks recorded',
       driveTB: n.localDisks.reduce((t, d) => t + (d.sizeGB || 0) * d.count, 0) / 1000,
       ilo: n.oob.ip, oobName: n.oob.type
     };
     // Patch leads: the out-of-band port, then up to two NICs (two assumed when the record lists none)
     const nics = n.nics.length ? n.nics.slice(0, 2) : [{}, {}];
-    sv.links = [{ k: 0, port: portNo(n.oob.port, s + 1) }, ...nics.map((nic, j) => ({ k: j + 1, port: portNo(nic.port, s + 1) }))];
+    sv.links = [{ k: 0, port: portNo(n.oob.port, s + 1) }, ...nics.map((nic, j) => ({ k: j + 1, port: portNo(nic.port, s + 1) }))].filter(l => [r.oob, ...r.tor][l.k]);
     allServers.push(sv);
     return sv;
   });
@@ -254,23 +262,23 @@ export function setInstance(sv, show) {
   r.cables.geometry.dispose(); r.cables.geometry = rackCables(r.servers, 'fine', show ? null : sv);
 }
 
-// ---------- Switches, OOB switch, patch panel, blanking panels (front blanks cover every free U up to U40; U39–40 are rear-mounted) ----------
+// ---------- Switches, OOB switch, patch panel, blanking panels (front blanks cover every free U; U39–40 are rear-mounted) ----------
 const swFans = new THREE.InstancedMesh(dev1U, plateMat(512, 44, drawSwFans, { glow: true }), racks.length * 2);
 const swPorts = new THREE.InstancedMesh(dev1U, plateMat(512, 44, drawSwPorts, { glow: true }), racks.length * 2);
 const patch = new THREE.InstancedMesh(dev1U, plateMat(512, 44, drawPatch), racks.length);
 const oob = new THREE.InstancedMesh(dev1U, swPorts.material, racks.length);
 const blankMat = plateMat(512, 44, drawBlank, { metalness: 0.5, roughness: 0.75 });
 blankMat.color.setScalar(0.8);
-// The highest U a server takes in a rack (0 when it is empty), and the U from 1 to 40 with nothing in them
+// The highest U a server takes in a rack (0 when it is empty), and the U with nothing on the front
 export const topU = r => r.servers.reduce((t, sv) => Math.max(t, sv.u + sv.h - 1), 0);
-const freeU = r => { const used = new Set(r.servers.flatMap(sv => Array.from({ length: sv.h }, (_, k) => sv.u + k))); return Array.from({ length: 40 }, (_, k) => k + 1).filter(u => !used.has(u)); };
-export const freeCount = r => freeU(r).filter(u => u <= MAX_U).length;
+const freeU = r => { const used = new Set(r.servers.flatMap(sv => Array.from({ length: sv.h }, (_, k) => sv.u + k))); return Array.from({ length: CAB_U }, (_, k) => k + 1).filter(u => !used.has(u) && !(u === 42 && r.tor[0]) && !(u === 41 && r.tor[1])); };
+export const freeCount = r => freeU(r).filter(u => !r.reserved.has(u)).length;
 const blanks = new THREE.InstancedMesh(dev1U, blankMat, Math.max(1, racks.reduce((n, r) => n + freeU(r).length, 0)));
 let nb = 0;
 racks.forEach((r, i) => {
-  [41, 42].forEach((u, k) => { mount(swFans, i * 2 + k, r, 1, uY(u, 1), 0.007); mount(swPorts, i * 2 + k, r, -1, uY(u, 1), 0.007); });
-  mount(patch, i, r, -1, uY(40, 1), 0.007);
-  mount(oob, i, r, -1, uY(39, 1), 0.007);
+  [42, 41].forEach((u, k) => { mount(swFans, i * 2 + k, r, 1, uY(u, 1), 0.007); mount(swPorts, i * 2 + k, r, -1, uY(u, 1), 0.007); if (!r.tor[k]) { swFans.setMatrixAt(i * 2 + k, ZERO); swPorts.setMatrixAt(i * 2 + k, ZERO); } });
+  if (r.patch) mount(patch, i, r, -1, uY(40, 1), 0.007); else patch.setMatrixAt(i, ZERO);
+  if (r.oob) mount(oob, i, r, -1, uY(39, 1), 0.007); else oob.setMatrixAt(i, ZERO);
   for (const u of freeU(r)) mount(blanks, nb++, r, 1, uY(u, 1), 0.006);
 });
 blanks.count = nb;
@@ -279,7 +287,7 @@ scene.add(swFans, swPorts, patch, oob, blanks);
 export const swLeds = new THREE.InstancedMesh(new THREE.BoxGeometry(0.012, 0.012, 0.006), new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }), racks.length * 4);
 racks.forEach((r, i) => [42, 41].forEach((u, k) => [1, -1].forEach((side, j) => {
   const flip = r.face * side > 0 ? 1 : -1;
-  m4.makeTranslation(r.x - flip * 0.215, uY(u, 1), r.z + r.face * side * (FRONT + 0.015)); swLeds.setMatrixAt(i * 4 + k * 2 + j, m4);
+  m4.makeTranslation(r.x - flip * 0.215, uY(u, 1), r.z + r.face * side * (FRONT + 0.015)); swLeds.setMatrixAt(i * 4 + k * 2 + j, r.tor[k] ? m4 : ZERO);
   swLeds.setColorAt(i * 4 + k * 2 + j, LED.act);
 })));
 scene.add(swLeds);
