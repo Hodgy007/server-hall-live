@@ -3,7 +3,9 @@
 // three.js, so the layout editor uses it too. With no halls in the file a demo hall is generated in the same format.
 //
 // File format (every field but the grid, a server's rack and its U is optional; see data/hall.example.json):
-//   halls:   [{ building, room, grid: ["token token …", …] }]          one string per row of 0.6 m floor tiles
+//   halls:   [{ building, room, grid: ["token token …", …],             one string per row of 0.6 m floor tiles
+//              rackLimits: { A01: { powerKW, reserved } } }]            what one rack can take, where it differs from
+//   rackDefaults: { powerKW: 12, reserved: "39-42" }                    the limits every other rack has
 //   servers: [{ host, building, room, rack, u, height, manufacturer, model, serial, installed, role, os, kernel,
 //              cpu: { model, sockets, cores, ghz }, memory: { gb, dimms, type },
 //              ip: "10.0.0.5/24" | [{ address, vlan, gateway, interface }],
@@ -14,7 +16,9 @@
 // rack as "ID:S" or "ID:N" for the way its front faces (south is down the grid). A rack is one tile wide and two deep:
 // its own tile, at the front, and the "+" tile behind it.
 
-export const TILE = 0.6, RACK_W = 0.6, RACK_D = 1.0, RACK_H = 2.08, ROOM_H = 3.7, MAX_U = 38;
+export const TILE = 0.6, RACK_W = 0.6, RACK_D = 1.0, RACK_H = 2.08, ROOM_H = 3.7;
+// Cabinets are 42U. Unless the file says otherwise a rack is budgeted 12 kW and keeps U39–42 for its switches and patch panel
+export const CAB_U = 42, DEFAULT_LIMITS = { kw: 12, reserved: [39, 40, 41, 42] };
 
 // ---------- Small parsers ----------
 const str = v => (v === undefined || v === null ? '' : String(v)).trim();
@@ -30,6 +34,36 @@ export const fmtGB = gb => gb >= 1000 ? `${+(gb / 1000).toFixed(2)} TB` : `${+gb
 export const fmtMem = gb => gb >= 1024 ? `${+(gb / 1024).toFixed(2)} TB` : `${Math.round(gb)} GB`;
 const list = v => Array.isArray(v) ? v : v === undefined || v === null || v === '' ? [] : [v];
 const key = s => str(s).toLowerCase();
+
+// ---------- Rack limits ----------
+// Rack units from "39-42", "1, 39-42", 40 or [39, 40]; an empty string or list is none. null when it makes no sense.
+export function parseUnits(v) {
+  const out = new Set();
+  for (const part of (Array.isArray(v) ? v : str(v).split(/[,;]/)).map(str).filter(Boolean)) {
+    const m = /^u?\s*(\d+)\s*(?:[-–]\s*u?\s*(\d+))?$/i.exec(part); if (!m) return null;
+    const a = +m[1], b = m[2] ? +m[2] : a;
+    if (a < 1 || b < a || b > CAB_U) return null;
+    for (let u = a; u <= b; u++) out.add(u);
+  }
+  return [...out].sort((a, b) => a - b);
+}
+// The same back as text: [1, 39, 40, 41] → "1, 39-41"
+export function unitsText(units, dash = '-') {
+  const runs = [];
+  for (const u of units) { const r = runs[runs.length - 1]; if (r && r[1] === u - 1) r[1] = u; else runs.push([u, u]); }
+  return runs.map(([a, b]) => (a === b ? `${a}` : `${a}${dash}${b}`)).join(', ');
+}
+// { kw, reserved } from a file's { powerKW, reserved }, with whatever it leaves out (or gets wrong) taken from base
+function readLimits(o, base, problems, where) {
+  const out = { ...base }; if (!o || typeof o !== 'object') return out;
+  if (o.powerKW !== undefined && o.powerKW !== null && o.powerKW !== '') {
+    const kw = Number(o.powerKW); if (kw > 0 && Number.isFinite(kw)) out.kw = kw; else problems.push(`${where}: power limit "${o.powerKW}" is not a number of kW`);
+  }
+  if (o.reserved !== undefined && o.reserved !== null) {
+    const r = parseUnits(o.reserved); if (r) out.reserved = r; else problems.push(`${where}: reserved units "${o.reserved}" are not rack units between 1 and ${CAB_U}`);
+  }
+  return out;
+}
 
 // ---------- Mode ----------
 // "inventory" shows the map and the records only; "monitoring" adds the simulated or live figures, the colour modes
@@ -60,7 +94,7 @@ export const MODELS = {
   'ProLiant DL360 Gen11': { maker: 'HPE', u: 1, sockets: 2, vendor: 'intel', dimms: 32, cpu: 'Intel Xeon Gold 6430', cores: 32, ghz: 2.1, w: [230, 800] },
   'ProLiant DL385 Gen11': { maker: 'HPE', u: 2, sockets: 2, vendor: 'amd', dimms: 24, cpu: 'AMD EPYC 9354', cores: 32, ghz: 3.25, w: [260, 900] },
   'ProLiant DL365 Gen11': { maker: 'HPE', u: 1, sockets: 2, vendor: 'amd', dimms: 24, cpu: 'AMD EPYC 9354', cores: 32, ghz: 3.25, w: [240, 820] },
-  'ProLiant DL345 Gen11': { maker: 'HPE', u: 1, sockets: 1, vendor: 'amd', dimms: 12, cpu: 'AMD EPYC 9454P', cores: 48, ghz: 2.75, w: [180, 560] },
+  'ProLiant DL345 Gen11': { maker: 'HPE', u: 2, sockets: 1, vendor: 'amd', dimms: 12, cpu: 'AMD EPYC 9454P', cores: 48, ghz: 2.75, w: [180, 560] },
   'ProLiant DL325 Gen11': { maker: 'HPE', u: 1, sockets: 1, vendor: 'amd', dimms: 12, cpu: 'AMD EPYC 9454P', cores: 48, ghz: 2.75, w: [170, 520] },
   'ProLiant DL560 Gen11': { maker: 'HPE', u: 2, sockets: 4, vendor: 'intel', dimms: 64, cpu: 'Intel Xeon Platinum 8460H', cores: 40, ghz: 2.2, w: [450, 1800] }
 };
@@ -69,6 +103,17 @@ function findModel(model) {
   const m = key(model); let best = null;
   for (const k in MODELS) if (m.includes(key(k).replace(/^(poweredge|proliant) /, '')) && (!best || k.length > best.length)) best = k;
   return best;
+}
+// Heights of models the catalogue does not list, by model number. A maker's number says how tall the chassis is, so this
+// is a fact about the model, unlike its processors or memory, which depend on how it was ordered.
+const HEIGHTS = {
+  dell: { 1: /^(r2[3-7]0|r3[2-6]0|r4[2-6]0|r6[1-6]0|r64[12]5|r65[12]5|r66[12]5)(xs|xd|xa|xl|sa)?$/, 2: /^(r5[2-6]0|r7[1-6]0|r74[12]5|r75[12]5|r76[12]5|r8[1-4]0)(xs|xd|xd2|xa|xl)?$/, 3: /^r940$/, 4: /^(r9[1236]0|r940xa)$/ },
+  hpe: { 1: /^dl(20|160|320|325|360|365)$/, 2: /^dl(180|345|380|385|560)$/, 4: /^dl580$/ }
+};
+export function modelHeight(family, model) {
+  const words = key(model).split(/[^a-z0-9]+/);
+  for (const [u, re] of Object.entries(HEIGHTS[family] || {})) if (words.some(w => re.test(w))) return +u;
+  return null;
 }
 // Faces drawn for each maker; anything else gets the generic chassis
 export const familyOf = maker => /dell/i.test(maker) ? 'dell' : /hpe|hewlett/i.test(maker) ? 'hpe' : 'other';
@@ -136,7 +181,7 @@ export function buildLayout(hall) {
   const g = hall.grid, ROOM = { x: Math.max(g.w, 6) * TILE / 2, z: Math.max(g.h, 6) * TILE / 2, h: ROOM_H };
   const X = col => (col + 0.5) * TILE - ROOM.x, Z = row => (row + 0.5) * TILE - ROOM.z;
   // A rack's front sits on the front edge of its tile, so it lines up with the aisle in front of it
-  const racks = g.racks.map(r => ({ id: r.id, col: r.col, gridRow: r.row, face: r.face, x: X(r.col), z: Z(r.row) + r.face * (TILE / 2 - RACK_D / 2) }));
+  const racks = g.racks.map(r => ({ id: r.id, col: r.col, gridRow: r.row, face: r.face, kw: r.kw, reserved: r.reserved, x: X(r.col), z: Z(r.row) + r.face * (TILE / 2 - RACK_D / 2) }));
   // Rows: racks on the same grid row facing the same way, west to east
   const rowMap = new Map();
   for (const r of racks) { const k = r.gridRow + '|' + r.face; if (!rowMap.has(k)) rowMap.set(k, []); rowMap.get(k).push(r); }
@@ -183,7 +228,10 @@ function legacyRecord(id, uKey, o) {
 // Records that came from a CSV file carry the row they were on, so problems can name it
 const csvAt = o => (o && Number.isFinite(+o.csvRow) && o.csvRow !== '' && o.csvRow !== null ? ` (CSV row ${+o.csvRow})` : '');
 
-// One server record → the shape the app reads. Missing specs come from the model catalogue, then sensible defaults.
+// One server record → the shape the app reads. The 3D model and the simulation need a processor, memory and a height for
+// every server, so what a record leaves out is assumed: from the model catalogue, then sensible defaults. `known` says
+// which of them the record (or, for the height, the model) really gives; the panels, the table and the export show only
+// those, and call the rest not recorded.
 function normServer(o, i, problems) {
   const where = `server ${str(o.host || o.hostname || o.name) || '#' + (i + 1)}${csvAt(o)}`;
   const known = MODELS[findModel(o.model)] || null;
@@ -191,6 +239,7 @@ function normServer(o, i, problems) {
   const family = familyOf(maker);
   const model = str(o.model) || 'Server';
   const display = maker && !key(model).startsWith(key(maker)) ? `${maker} ${model}` : model;
+  const given = (...v) => v.some(x => num(x) !== null);
   const c = typeof o.cpu === 'string' ? { model: o.cpu } : o.cpu || {};
   const cpuModel = str(c.model || c.name) || (known ? known.cpu : 'CPU');
   const sockets = Math.max(1, Math.min(8, Math.round(num(c.sockets ?? c.count) ?? (known ? known.sockets : 2))));
@@ -203,7 +252,8 @@ function normServer(o, i, problems) {
   const gb = sizeGB(mem.gb ?? mem.size ?? mem.total) ?? (dimms ? dimms * 32 : known ? known.dimms * 32 : sockets * channels * 32);
   if (!dimms) dimms = Math.max(sockets * 4, Math.min(sockets * channels * 2, Math.round(gb / 32 / sockets) * sockets));
   dimms = Math.max(sockets, Math.round(dimms));
-  const h = Math.max(1, Math.min(4, Math.round(num(o.height ?? o.u_height ?? o.size) ?? (known ? known.u : 2))));
+  const hRec = num(o.height ?? o.u_height ?? o.size), hModel = known ? known.u : modelHeight(family, o.model);
+  const h = Math.max(1, Math.min(4, Math.round(hRec ?? hModel ?? 2)));
   const u = Math.round(num(o.u ?? o.position ?? o.slot) ?? NaN);
   // Addresses: a string, a list of strings, or objects
   const ips = list(o.ip ?? o.ips ?? o.addresses).map(a => typeof a === 'object' ? { address: str(a.address || a.ip), vlan: a.vlan, gateway: str(a.gateway || a.gw), iface: str(a.interface || a.iface || a.name) } : { address: str(a) }).filter(a => a.address);
@@ -217,28 +267,30 @@ function normServer(o, i, problems) {
   const p = list(o.power).map(num);
   const tdp = cores * 4.5 + 90;
   const power = p.length === 2 && p.every(v => v > 0) ? p : known && sockets === known.sockets && cores === known.cores ? known.w : [Math.round(90 + sockets * 55 + gb * 0.04), Math.round(140 + sockets * tdp + gb * 0.12)];
+  const has = {
+    height: hRec !== null ? 'record' : hModel ? 'model' : '', cpu: !!str(c.model || c.name), sockets: given(c.sockets ?? c.count),
+    // a processor the catalogue lists has the cores it has
+    cores: given(c.cores ?? c.coresPerSocket) || (!!str(c.model || c.name) && !!known && key(cpuModel) === key(known.cpu)),
+    memory: sizeGB(mem.gb ?? mem.size ?? mem.total) !== null, dimms: num(mem.dimms) !== null, power: p.length === 2 && p.every(v => v > 0)
+  };
   if (!str(o.rack)) problems.push(`${where}: no rack`);
   if (!Number.isFinite(u)) problems.push(`${where}: no U position`);
   return {
     host: str(o.host || o.hostname || o.name) || `server-${i + 1}`, building: str(o.building), room: str(o.room || o.hall), hallId: str(o.hallId),
     rack: str(o.rack).toUpperCase(), u, h, maker: maker || 'Generic', family, model: display, serial: str(o.serial || o.serviceTag || o.assetTag), installed: str(o.installed),
     role: str(o.role || o.function || o.workload), os: str(o.os), kernel: str(o.kernel),
-    cpu: { model: cpuModel, sockets, cores, ghz, vendor }, memory: { gb, dimms, channels, type: str(mem.type) || 'DDR5 RDIMM' },
-    ips, oob, nics, localDisks, attachedDisks, power, extra: o.notes ? str(o.notes) : '', csvRow: Number.isFinite(+o.csvRow) && o.csvRow !== '' && o.csvRow !== null ? +o.csvRow : null
+    cpu: { model: cpuModel, sockets, cores, ghz, vendor }, memory: { gb, dimms, channels, type: str(mem.type) },
+    known: has, src: i, ips, oob, nics, localDisks, attachedDisks, power, extra: o.notes ? str(o.notes) : '', csvRow: Number.isFinite(+o.csvRow) && o.csvRow !== '' && o.csvRow !== null ? +o.csvRow : null
   };
 }
 
 // ---------- The whole file ----------
-export function loadSite(raw) {
-  const problems = [];
+// The file as one plain list of servers under its halls: the demo hall filled in when it has none, and servers listed the
+// old way (racks.<id>.servers.U<n>) moved into the list, where they override listed ones at the same slot. This is what
+// loadSite reads, and what the viewer edits and saves; a normalised server's `src` is its place in this list.
+export function flatSite(raw) {
   let src = raw && typeof raw === 'object' ? raw : {};
-  const demo = !list(src.halls).length;
-  if (demo) src = Object.assign({}, demoSite(src), { domain: src.domain || 'hall2.local', oobUrl: src.oobUrl, idracUrl: src.idracUrl, iloUrl: src.iloUrl, telemetry: src.telemetry, racks: src.racks, mode: src.mode });
-  const halls = list(src.halls).map((h, i) => {
-    const building = str(h.building) || 'Site', room = str(h.room || h.name) || `Hall ${i + 1}`, id = str(h.id) || `${building} / ${room}`;
-    return { id, building, room, grid: parseGrid(h.grid, problems, id) };
-  });
-  // Servers: the list, plus any listed the old way (racks.<id>.servers.U<n>), which also override listed ones at the same slot
+  if (!list(src.halls).length) src = { ...src, ...demoSite(), domain: src.domain || 'hall2.local' };
   const recs = list(src.servers).slice();
   for (const [id, r] of Object.entries(src.racks || {})) for (const [uKey, o] of Object.entries((r && r.servers) || {})) {
     const lr = legacyRecord(id.toUpperCase(), uKey, o), at = recs.findIndex(x => key(x.rack) === key(lr.rack) && +x.u === lr.u);
@@ -249,8 +301,20 @@ export function loadSite(raw) {
       for (const [k, v] of Object.entries(given(lr))) merged[k] = v && typeof v === 'object' && !Array.isArray(v) && base[k] && typeof base[k] === 'object' ? { ...base[k], ...given(v) } : v;
       recs[at] = merged;
     }
-    else recs.push(lr);
+    else recs.push(given(lr));
   }
+  const out = { ...src, servers: recs }; delete out.racks;
+  return out;
+}
+export function loadSite(raw) {
+  const problems = [], demo = !list(raw && raw.halls).length, src = flatSite(raw), recs = src.servers;
+  const base = readLimits(src.rackDefaults, DEFAULT_LIMITS, problems, 'rackDefaults');
+  const halls = list(src.halls).map((h, i) => {
+    const building = str(h.building) || 'Site', room = str(h.room || h.name) || `Hall ${i + 1}`, id = str(h.id) || `${building} / ${room}`;
+    const grid = parseGrid(h.grid, problems, id), own = new Map(Object.entries(h.rackLimits || {}).map(([k, v]) => [k.toUpperCase(), v]));
+    for (const r of grid.racks) Object.assign(r, readLimits(own.get(r.id), base, problems, `${id}: rack ${r.id}`));
+    return { id, building, room, grid };
+  });
   const servers = recs.map((o, i) => normServer(o, i, problems));
   // Which hall each server is in: its hall id, or building and room, or the only hall there is
   const hallOf = sv => halls.find(h => h.grid.racks.some(r => r.id === sv.rack) && (sv.hallId ? key(h.id) === key(sv.hallId)
@@ -262,8 +326,15 @@ export function loadSite(raw) {
     sv.hall = h.id;
     if (hosts.has(key(sv.host))) problems.push(`${sv.host}${csvAt(sv)}: hostname used more than once`);
     hosts.add(key(sv.host));
-    if (Number.isFinite(sv.u) && (sv.u < 1 || sv.u + sv.h - 1 > MAX_U)) { problems.push(`${sv.host}${csvAt(sv)}: U${sv.u}${sv.h > 1 ? `–${sv.u + sv.h - 1}` : ''} is outside U1–${MAX_U} (U39–42 hold the switches)`); sv.hall = null; }
+    if (Number.isFinite(sv.u) && (sv.u < 1 || sv.u + sv.h - 1 > CAB_U)) { problems.push(`${sv.host}${csvAt(sv)}: U${sv.u}${sv.h > 1 ? `–${sv.u + sv.h - 1}` : ''} is outside U1–${CAB_U}`); sv.hall = null; }
+    else if (Number.isFinite(sv.u)) {
+      const keep = h.grid.racks.find(r => r.id === sv.rack).reserved;
+      if (keep.some(u => u >= sv.u && u < sv.u + sv.h)) { problems.push(`${sv.host}${csvAt(sv)}: U${sv.u}${sv.h > 1 ? `–${sv.u + sv.h - 1}` : ''} runs into the units reserved in rack ${sv.rack} (U${unitsText(keep, '–')})`); sv.hall = null; }
+    }
   }
+  // Heights nobody gave: the server is drawn, and its space counted, as 2U
+  const tall = servers.filter(sv => sv.hall && !sv.known.height);
+  if (tall.length) problems.push(`${tall.length} server${tall.length === 1 ? ' has' : 's have'} no height recorded and a model the app does not know, so ${tall.length === 1 ? 'it is' : 'they are'} drawn and counted as 2U: ${tall.slice(0, 5).map(sv => sv.host).join(', ')}${tall.length > 5 ? ` and ${tall.length - 5} more` : ''}`);
   // Two servers in the same rack units: the later one is left out
   const taken = new Map();
   for (const sv of servers) {

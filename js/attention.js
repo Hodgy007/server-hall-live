@@ -3,6 +3,7 @@
 import { $, esc } from './core.js';
 import { racks } from './racks.js';
 import { SHORT } from './faults.js';
+import { FEED } from './mode.js';
 
 const CLS = ['ok', 'warn', 'crit'];
 const pct = v => Math.round(v * 100) + '%';
@@ -13,6 +14,7 @@ function rackWhy(r) {
   const w = [];
   if (r.tLvl) w.push(`inlet ${r.inlet.toFixed(1)} °C`);
   if (r.cpuLvl) w.push(`CPU ${pct(r.load)}`);
+  if (r.pLvl) w.push(`${r.power.toFixed(1)} kW, over its ${r.kw} kW limit`);
   r.torDown.forEach((d, k) => { if (d) w.push(`ToR ${'AB'[k]} down`); });
   return w;
 }
@@ -27,7 +29,7 @@ function serverWhy(sv) {
 function collect() {
   const groups = [];
   for (const r of racks) {
-    const own = Math.max(r.tLvl, r.cpuLvl, r.faultLvl);
+    const own = Math.max(r.tLvl, r.cpuLvl, r.faultLvl, r.pLvl);
     const svs = r.servers.filter(sv => sv.status).sort((a, b) => b.status - a.status || b.u - a.u);
     if (!own && !svs.length) continue;
     groups.push({ r, own, lvl: Math.max(own, ...svs.map(sv => sv.status)), svs });
@@ -51,8 +53,10 @@ export function initAttention({ openServer, focusRack }) {
   return function updateAttention() {
     const groups = collect();
     const n = groups.reduce((s, g) => s + (g.own ? 1 : 0) + g.svs.length, 0), worst = Math.max(0, ...groups.map(g => g.lvl));
-    btn.textContent = n ? `${n} need${n === 1 ? 's' : ''} attention` : 'All OK';
-    btn.className = 'chip ' + CLS[worst];
+    // With a live feed, "All OK" only speaks for the servers it reports
+    const silent = FEED ? racks.reduce((s, r) => s + r.servers.filter(sv => sv.silent).length, 0) : 0, none = FEED && racks.every(r => r.silent);
+    btn.textContent = n ? `${n} need${n === 1 ? 's' : ''} attention` : none ? 'No data' : silent ? `OK · ${silent} with no data` : 'All OK';
+    btn.className = 'chip ' + (none ? 'none' : CLS[worst]);
     btn.disabled = !n;
     if (!n) { toggle(false); sig = ''; return; }
 

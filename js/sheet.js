@@ -3,6 +3,7 @@
 import { matchRecord, tokens, natural } from './search.js';
 
 const join = list => list.filter(Boolean).join('; ');
+// A height nobody recorded is blank, so an export does not turn the app's 2U assumption into a record.
 // get(server record, its hall) → text or number. `csv` is the header Export CSV writes (parseServers reads them all back).
 export const COLUMNS = [
   { id: 'host', label: 'Host', csv: 'Host', get: s => s.host },
@@ -10,7 +11,7 @@ export const COLUMNS = [
   { id: 'room', label: 'Hall', csv: 'Hall', get: (s, h) => h ? h.room : '' },
   { id: 'rack', label: 'Rack', csv: 'Rack', get: s => s.rack },
   { id: 'u', label: 'U', csv: 'U', num: true, get: s => s.u },
-  { id: 'h', label: 'Height', csv: 'Height', num: true, get: s => s.h },
+  { id: 'h', label: 'Height', csv: 'Height', num: true, get: s => s.known && !s.known.height ? '' : s.h },
   { id: 'maker', label: 'Make', csv: 'Manufacturer', get: s => s.maker === 'Generic' ? '' : s.maker },
   { id: 'model', label: 'Model', csv: 'Model', get: s => s.maker === 'Generic' && s.model === 'Server' ? '' : s.model },
   { id: 'serial', label: 'Serial', csv: 'Serial', get: s => s.serial },

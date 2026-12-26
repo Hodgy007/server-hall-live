@@ -1,16 +1,17 @@
 // Per-frame visual updates driven by the telemetry: rack tint and light columns, LEDs, particles.
-import { THREE, lc, COL, clamp, grad, modeValue, modeHeight } from './core.js';
+import { THREE, lc, COL, clamp, grad, modeValue, modeHeight, NO_DATA } from './core.js';
 import { W, G, UI } from './state.js';
 import { racks, leds, LED, swLeds, setColumnMix } from './racks.js';
 import { perfMats, uplinkStripMat, tapLeds } from './hall.js';
 import { updateParticles } from './particles.js';
 import { INV } from './mode.js';
 import { CB, rackLook, syncMarks, tickTabs } from './rackcolor.js';
-import { MAX_U } from './site.js';
 
 let staticKey = '', mixKey = '';
+// A rack's colour in monitoring mode: its figure on the mode's scale, grey when the feed gives none
+const modeColour = (r, out) => { const v = modeValue(W.mode, r); return v === null ? out.copy(noneC) : grad(W.mode, v, out); };
 
-const tmp = new THREE.Color(), coldC = lc(COL.cold), okC = lc(COL.ok), offC = lc('#1c2630'), TAP_ON = lc('#46ff9a').multiplyScalar(2), TAP_WARN = LED.warn;
+const tmp = new THREE.Color(), coldC = lc(COL.cold), okC = lc(COL.ok), offC = lc('#1c2630'), noneC = lc(NO_DATA), TAP_ON = lc('#46ff9a').multiplyScalar(2), TAP_WARN = LED.warn;
 export function updateVisuals(dt) {
   const blink = (W.t * 2.5) % 1 < 0.5, fit = UI.fit;
   syncMarks();
@@ -33,9 +34,9 @@ export function updateVisuals(dt) {
     let h;
     if (fit) { tmp.copy(!hit ? offC : r === fit.best ? okC : coldC); h = hit ? hit.frac : 0; }
     else if (CB.hits) {
-      if (fh) { if (INV) tmp.copy(rackLook(r).col); else grad(W.mode, modeValue(W.mode, r), tmp); h = Math.min(1, 0.15 + fh.u / MAX_U); } else { tmp.copy(offC); h = 0; }   // (in inventory mode rackLook has that height too)
+      if (fh) { if (INV) tmp.copy(rackLook(r).col); else modeColour(r, tmp); h = Math.min(1, 0.15 + fh.u / Math.max(1, r.usable)); } else { tmp.copy(offC); h = 0; }   // (in inventory mode rackLook has that height too)
     } else if (INV) { const L = rackLook(r); tmp.copy(L.col); h = L.h; }
-    else { grad(W.mode, modeValue(W.mode, r), tmp); h = modeHeight(W.mode, r); }
+    else { modeColour(r, tmp); h = modeHeight(W.mode, r); }
     const ei = r === UI.hovered ? 0.2 : (r === UI.selected ? 0.12 : hit || fh ? 0.1 : 0.045);
     for (const m of r.mats) { m.emissive.copy(tmp); m.emissiveIntensity = ei; }
     r.colMesh.material.color.copy(tmp);
@@ -45,7 +46,8 @@ export function updateVisuals(dt) {
       if (INV) {
         const on = marked && r === UI.cutRack;
         leds.setColorAt(L.i, on ? (CB.svHits.has(L.sv) ? LED.act : LED.off) : LED.idle);
-      } else if (L.k === 0) {
+      } else if (L.sv.silent) leds.setColorAt(L.i, LED.off);   // the feed says nothing about it
+      else if (L.k === 0) {
         if (Math.random() < dt * (1.5 + L.sv.load * 22)) L.on = !L.on;
         leds.setColorAt(L.i, marked && r === UI.cutRack && !CB.svHits.has(L.sv) ? LED.off : L.on ? LED.act : LED.off);
       } else {
@@ -53,8 +55,8 @@ export function updateVisuals(dt) {
         leds.setColorAt(L.i, st === 2 ? (blink ? LED.crit : LED.dark) : st === 1 ? LED.warn : LED.idle);
       }
     }
-    // Busway tap-off: green, amber when the rack draws over 10 kW
-    tapLeds.setColorAt(i, !INV && r.power > 10 ? TAP_WARN : TAP_ON);
+    // Busway tap-off: green, amber when the rack draws over five sixths of its limit
+    tapLeds.setColorAt(i, !INV && r.power > r.kw * 5 / 6 ? TAP_WARN : TAP_ON);
     for (let k = 0; k < 2; k++) for (let j = 0; j < 2; j++) swLeds.setColorAt(i * 4 + k * 2 + j, !INV && r.torDown[k] ? (blink ? LED.crit : LED.dark) : INV ? LED.idle : LED.act);
   });
   if (redo) { leds.instanceColor.needsUpdate = true; tapLeds.instanceColor.needsUpdate = true; swLeds.instanceColor.needsUpdate = true; }

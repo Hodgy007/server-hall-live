@@ -10,8 +10,7 @@ import { UI, W } from './state.js';
 import { racks, allServers, markServers, paintTabs, LED } from './racks.js';
 import { FILL_STOPS, AGE_STOPS, NONE, MIXED, fillOf, oldest, serverCategory, rackMix, ageMix, buildCategories, ageYears, TAB_SCALE, tabValue } from './colorby.js';
 import { matchRecord, tokens } from './search.js';
-import { MAX_U } from './site.js';
-import { INV } from './mode.js';
+import { INV, FEED } from './mode.js';
 
 const NOW = new Date();
 const lin = s => s.map(([v, c]) => [v, lc(c)]);
@@ -29,7 +28,7 @@ const perServer = () => INV && CB.by !== 'fill';   // (monitoring mode has its o
 // its column's height h and, when the servers differ, the column's segments from the bottom up (shares of its height)
 function lookFor(r, recs, h) {
   const by = CB.by, col = new THREE.Color();
-  if (by === 'fill') return { col: gradIn(FILL, fillOf(r.recs), col), h, segs: null };
+  if (by === 'fill') return { col: gradIn(FILL, fillOf(r.recs, r.usable), col), h, segs: null };
   let parts;   // [{ col, u }] in legend order
   if (by === 'age') {
     parts = ageMix(recs, NOW).map(e => ({ col: e.years === null ? noneC : gradIn(AGE, e.years, new THREE.Color()), u: e.u }));
@@ -56,11 +55,11 @@ function rebuild() {
   look.clear();
   for (const r of racks) {
     const hit = CB.hits && CB.hits.get(r);
-    look.set(r, hit ? lookFor(r, r.servers.filter(sv => CB.svHits.has(sv)).map(sv => sv.rec), Math.min(1, 0.15 + hit.u / MAX_U)) : lookFor(r, r.recs, fillOf(r.recs)));
+    look.set(r, hit ? lookFor(r, r.servers.filter(sv => CB.svHits.has(sv)).map(sv => sv.rec), Math.min(1, 0.15 + hit.u / Math.max(1, r.usable))) : lookFor(r, r.recs, fillOf(r.recs, r.usable)));
   }
   const tail = CB.hits ? '. Servers and racks without a match are dark.' : '';
   CB.legend = by === 'fill'
-    ? { kind: 'scale', stops: FILL_STOPS, lo: 0, hi: 1, ticks: [[0, '0'], [0.5, '19U'], [1, '38U used']], note: 'Used U of the 38 usable in each rack' + (CB.hits ? '. Racks without a match are dark.' : '') }
+    ? { kind: 'scale', stops: FILL_STOPS, lo: 0, hi: 1, ticks: [[0, 'empty'], [0.5, '50%'], [1, 'full']], note: 'Used U of those not reserved in each rack' + (CB.hits ? '. Racks without a match are dark.' : '') }
     : by === 'age'
       ? { kind: 'scale', stops: AGE_STOPS, lo: 0, hi: 6, ticks: [[0, 'new'], [2, '2 yr'], [4, '4 yr'], [6, '6+ yr']], note: 'Years in service. Each server\'s colour is on the left of its front; the column over a rack shows its mix by U and the cabinet takes its oldest server. Grey: no date recorded' + tail }
       : { kind: 'cats', list: CB.cats.list, note: `Number of servers of each ${NOTE[by]}. Each server's colour is on the left of its front; the column over a rack shows its mix by U. A cabinet is tinted only when it holds one ${NOTE[by]}` + tail };
@@ -126,6 +125,8 @@ export function tickTabs(blink) {
   paintTabs(UI.fit ? null : sv => {
     if (CB.svHits && !CB.svHits.has(sv)) return darkC;
     if (sv.status === 2) return blink ? LED.crit : darkC;
+    // with a live feed, a figure it does not give (or a draw with no recorded flat-out figure to set it against) is grey
+    if (FEED && !(W.mode === 'heat' ? sv.has.temp : W.mode === 'power' ? sv.has.power && sv.rec.known.power : sv.has.load)) return noneC;
     return grad(TAB_SCALE[W.mode], tabValue(W.mode, sv), tabC);
   });
 }
