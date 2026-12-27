@@ -1,0 +1,18 @@
+/* The server and rack-limit forms (js/serverform.js), over the dialog styles in dialog.css */
+dialog.formdlg { width: min(620px, 94vw); max-width: none; max-height: 92vh; overflow-y: auto; box-sizing: border-box; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+dialog.formdlg.small { width: min(420px, 94vw); }
+.fgrid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; }
+.fgrid label { display: grid; align-content: start; gap: 3px; font-size: 10.5px; color: var(--muted); }
+.fgrid .w2 { grid-column: span 2; } .fgrid .w3 { grid-column: span 3; } .fgrid .w6 { grid-column: 1 / -1; }
+.fgrid input, .fgrid select { width: 100%; box-sizing: border-box; min-width: 0; font: inherit; font-size: 12px; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: 6px 7px; }
+.fgrid input:focus-visible, .fgrid select:focus-visible { outline: 2px solid var(--cold); outline-offset: 1px; }
+.fgrid [aria-invalid="true"] { border-color: var(--crit); }
+.fgrid .err { color: var(--crit); } .fgrid .err:empty { display: none; }
+dialog.formdlg .hint { margin: 0; font-size: 10.5px; }
+dialog.formdlg .formerr { margin: 10px 0 0; color: var(--crit); }
+.choicebtns .danger { margin-right: auto; } .choicebtns .danger:hover { border-color: var(--crit); color: var(--crit); }
+@media (max-width: 720px) {
+  .fgrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .fgrid .w2, .fgrid .w3 { grid-column: auto; }
+  .fgrid input, .fgrid select { font-size: 16px; }   /* smaller text makes a phone zoom in on the field */
+}

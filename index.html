@@ -7,6 +7,7 @@
 <link rel="stylesheet" href="vendor/fonts/fonts.css">
 <link rel="stylesheet" href="css/style.css">
 <link rel="stylesheet" href="css/dialog.css">
+<link rel="stylesheet" href="css/form.css">
 <link rel="stylesheet" href="css/print.css" media="print">
 </head>
 <body>
@@ -18,12 +19,14 @@
     <div class="brand">
       <div class="eyebrow" id="hallLine">—</div>
       <h1>Server Hall Live</h1>
-      <div class="meta"><span class="chip" id="modeChip" data-inv>Inventory mode</span><span class="chip" id="liveChip" data-mon>Simulated telemetry</span><button id="attnBtn" data-mon type="button" class="chip ok" aria-expanded="false" aria-controls="attnList" disabled>All OK</button><span class="hint">Drag to orbit · right-drag or WASD to move · scroll to zoom · click a rack to open its door, then a server</span></div>
+      <div class="meta"><span class="chip" id="modeChip" data-inv>Inventory mode</span><span class="chip" id="liveChip" data-mon role="status">Simulated telemetry</span><button id="attnBtn" data-mon type="button" class="chip ok" aria-expanded="false" aria-controls="attnList" disabled>All OK</button><span class="hint">Drag to orbit · right-drag or WASD to move · scroll to zoom · click a rack to open its door, then a server</span></div>
       <div class="tools site">
         <label class="hallpick"><span class="vh">Hall</span><select id="hallPick" aria-label="Building and hall to show"></select></label>
         <button id="loadFile" type="button" title="Load a site file (JSON) or a server list (CSV) into this browser; you can also drop one on the page">Load file</button>
         <input id="fileIn" type="file" accept=".json,.csv,application/json,text/csv" hidden>
         <span class="src" id="srcLine"></span>
+        <button id="srcSave" type="button" class="linkish" title="Your edits are only in this browser. Download the file to keep or share them" hidden>Download file</button>
+        <button id="srcUndo" type="button" class="linkish" hidden>Undo edit</button>
         <button id="srcReset" type="button" class="linkish" hidden>Use server file</button>
         <button id="probBtn" type="button" class="chip warn" aria-expanded="false" aria-controls="probList" hidden></button>
         <a class="linkish" href="layout.html">Layout editor</a>
@@ -76,7 +79,7 @@
       </div>
       <dl class="facts">
         <div><dt>Inlet</dt><dd id="rIn">—</dd></div>
-        <div><dt>Exhaust</dt><dd id="rEx">—</dd></div>
+        <div data-sim><dt>Exhaust</dt><dd id="rEx">—</dd></div>
         <div><dt>Power</dt><dd id="rPow">—</dd></div>
         <div><dt>Network</dt><dd id="rNet">—</dd></div>
       </dl>
@@ -89,7 +92,7 @@
       </div>
       <div id="rInv" role="tabpanel" aria-labelledby="tabInv" class="tabp" hidden>
         <div class="invsum" id="invSum">—</div>
-        <div class="invact"><button id="printElev" type="button">Print elevation</button></div>
+        <div class="invact"><button id="rackAdd" type="button">Add server</button><button id="rackLimits" type="button">Limits</button><button id="printElev" type="button">Print elevation</button></div>
         <div class="invwrap">
           <table class="inv">
             <thead><tr><th scope="col">U</th><th scope="col">Device</th><th scope="col" class="n">Load</th><th scope="col" class="n">Power</th></tr></thead>
@@ -114,23 +117,24 @@
       <dl class="specs" id="sSpecs" aria-label="Server specification"></dl>
       <ul class="faults" id="sFaults" data-mon hidden></ul>
       <a class="btnlink" id="sIlo" href="#" target="_blank" rel="noopener">Open console ↗</a>
-      <div class="cores" data-mon>
+      <div class="cores" data-mon data-sim>
         <div class="tl"><span id="sCoresL">Per-core load</span><span id="sCoresR">CPU0 · CPU1</span></div>
         <canvas id="sCores"></canvas>
       </div>
       <dl class="facts f8" data-mon>
         <div><dt>CPU</dt><dd id="sCpuV">—</dd></div>
-        <div><dt>CPU0</dt><dd id="sT0">—</dd></div>
-        <div><dt>CPU1</dt><dd id="sT1">—</dd></div>
-        <div><dt>Fans</dt><dd id="sFan">—</dd></div>
+        <div><dt id="sTL">CPU0</dt><dd id="sT0">—</dd></div>
+        <div data-sim><dt>CPU1</dt><dd id="sT1">—</dd></div>
+        <div data-sim><dt>Fans</dt><dd id="sFan">—</dd></div>
         <div><dt>Memory</dt><dd id="sMem">—</dd></div>
-        <div><dt>Disk IOPS</dt><dd id="sIops">—</dd></div>
-        <div><dt>Net in/out</dt><dd id="sNet">—</dd></div>
+        <div data-sim><dt>Disk IOPS</dt><dd id="sIops">—</dd></div>
+        <div><dt id="sNetL">Net in/out</dt><dd id="sNet">—</dd></div>
         <div><dt>Power</dt><dd id="sPow">—</dd></div>
       </dl>
       <div class="trend" data-mon><div class="tl"><span>CPU, last 2 min</span><span>dashed: 85% warn</span></div><canvas id="sSpark"></canvas></div>
       <div class="btns">
-        <button id="sStress" data-mon aria-pressed="false">Run 20 s stress test</button>
+        <button id="sStress" data-mon data-sim aria-pressed="false">Run 20 s stress test</button>
+        <button id="svEdit" type="button">Edit server</button>
         <button id="sNext">Next server ›</button>
       </div>
     </section>
@@ -168,10 +172,10 @@
             </form>
             <div id="fitOut" role="status"></div>
           </div>
-          <button id="thermal" data-mon class="tog off" aria-pressed="false" title="False-colour infrared view: every surface coloured by the air temperature where it stands">Thermal camera</button>
+          <button id="thermal" data-mon data-sim class="tog off" aria-pressed="false" title="False-colour infrared view: every surface coloured by the air temperature where it stands">Thermal camera</button>
           <div class="btns">
             <button id="orbit" class="tog off">Start rotation</button>
-            <button id="airflow" data-mon class="tog off">Show airflow</button>
+            <button id="airflow" data-mon data-sim class="tog off">Show airflow</button>
           </div>
           <fieldset class="seg" id="gfxSet" title="Lower settings run faster on slow machines; the page reloads to apply them">
             <legend>Graphics</legend>
@@ -204,6 +208,46 @@
   </div>
 </section>
 <dialog id="choice" class="choice" aria-labelledby="choiceTitle"><form method="dialog"><h2 id="choiceTitle"></h2><p id="choiceBody"></p><ul id="choiceList" class="choicelist"></ul><div class="choicebtns" id="choiceBtns"></div></form></dialog>
+<dialog id="svDlg" class="choice formdlg" aria-labelledby="svTitle"><form id="svForm" novalidate>
+  <h2 id="svTitle"></h2>
+  <p id="svDemo">This is the demo hall. Saving makes your own copy of it in this browser.</p>
+  <div class="fgrid">
+    <label class="w3">Hostname <input name="host" autocomplete="off" spellcheck="false"><span class="err"></span></label>
+    <label class="w3">Role <input name="role" autocomplete="off"><span class="err"></span></label>
+    <label class="w2">Hall <select name="hall"></select><span class="err"></span></label>
+    <label class="w2">Rack <select name="rack"></select><span class="err"></span></label>
+    <label>Lowest U <input name="u" inputmode="numeric" autocomplete="off"><span class="err"></span></label>
+    <label>Height, U <input name="height" inputmode="numeric" autocomplete="off" aria-describedby="svBlank"><span class="err"></span></label>
+    <p class="hint w6" id="svFree" role="status"></p>
+    <label class="w2">Make <input name="manufacturer" autocomplete="off"><span class="err"></span></label>
+    <label class="w2">Model <input name="model" autocomplete="off"><span class="err"></span></label>
+    <label class="w2">Serial <input name="serial" autocomplete="off" spellcheck="false"><span class="err"></span></label>
+    <label class="w3">Processor <input name="cpu" autocomplete="off"><span class="err"></span></label>
+    <label>Sockets <input name="sockets" inputmode="numeric" autocomplete="off"><span class="err"></span></label>
+    <label>Cores each <input name="cores" inputmode="numeric" autocomplete="off"><span class="err"></span></label>
+    <label>Memory, GB <input name="memory" autocomplete="off"><span class="err"></span></label>
+    <label class="w3">Operating system <input name="os" autocomplete="off"><span class="err"></span></label>
+    <label class="w3">In service since <input name="installed" placeholder="2025-06" autocomplete="off"><span class="err"></span></label>
+    <label class="w3">IP addresses <input name="ip" autocomplete="off" spellcheck="false"><span class="err"></span></label>
+    <label class="w3">Console address (iDRAC, iLO, BMC) <input name="oob" autocomplete="off" spellcheck="false"><span class="err"></span></label>
+    <label class="w3">Idle power, W <input name="idle" inputmode="numeric" autocomplete="off"><span class="err"></span></label>
+    <label class="w3">Flat-out power, W <input name="peak" inputmode="numeric" autocomplete="off"><span class="err"></span></label>
+    <p class="hint w6" id="svBlank">Leave anything you don't know blank: it shows as not recorded. A blank height is taken from the model.</p>
+  </div>
+  <p class="formerr" role="alert" hidden></p>
+  <div class="choicebtns"><button type="button" id="svDelete" class="danger">Delete server</button><button type="button" id="svCancel">Cancel</button><button type="submit" class="primary">Save</button></div>
+</form></dialog>
+<dialog id="limDlg" class="choice formdlg small" aria-labelledby="limTitle"><form id="limForm" novalidate>
+  <h2 id="limTitle"></h2>
+  <div class="fgrid">
+    <label class="w3">Power limit, kW <input name="kw" inputmode="decimal" autocomplete="off"><span class="err"></span></label>
+    <label class="w3">Reserved units <input name="reserved" placeholder="none" autocomplete="off"><span class="err"></span></label>
+    <p class="hint w6">Servers can't go in reserved units, such as 39-42 or 1, 39-42. Reserved U41 and U42 hold the top-of-rack switches, U40 the patch panel and U39 the console switch.</p>
+    <label class="w6">Apply to <select name="scope"><option value="rack">This rack only</option><option value="row" id="limRow"></option><option value="hall">Every rack in this hall</option><option value="site">Every rack in every hall</option></select><span class="err"></span></label>
+  </div>
+  <p class="formerr" role="alert" hidden></p>
+  <div class="choicebtns"><button type="button" id="limCancel">Cancel</button><button type="submit" class="primary">Save</button></div>
+</form></dialog>
 <div id="printSheet" class="printsheet" hidden></div>
 <div id="dropZone" hidden><div>Drop a site file (JSON) or a server list (CSV) to load it into this browser</div></div>
 

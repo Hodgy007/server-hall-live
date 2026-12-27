@@ -4,7 +4,7 @@
 // the fan wall, the CPU sockets with their heatsinks and DIMMs, then PCIe risers, OCP NIC, BOSS boot module, PSUs.
 import { THREE, scene, lc, COL, clamp, grad, gradIn, LST, U, ease, reduceMotion, canvasTex, speckle } from './core.js';
 import { W, SV } from './state.js';
-import { INV } from './mode.js';
+import { INV, FEED } from './mode.js';
 import { faceMats, faceGeo, LED, setInstance, doorOpen } from './racks.js';
 import { faceSpec } from './textures.js';
 import { prepare } from './lights.js';
@@ -177,11 +177,11 @@ function printLabels(sv) {
     g.font = '400 11px "IBM Plex Mono", monospace'; g.fillText(sv.host, 6, 56);
     for (let x = 6; x < w - 6; x += 3) if ((x * 7) % 5 < 3) g.fillRect(x, 66, 2, h - 72);
   });
-  const m = sv.spec, name = sv.cpu.replace(/^\d+\s*×\s*/, ''), note = `${m.cores} cores${m.ghz ? ` · ${m.ghz} GHz` : ''}`;
-  cur.cpuLabels.forEach((draw, k) => draw((g, w, h) => {
+  const m = sv.spec, k = sv.rec.known, name = k.cpu ? sv.rec.cpu.model : 'Not recorded', note = [k.cores && `${m.cores} cores`, k.cpu && m.ghz && `${m.ghz} GHz`].filter(Boolean).join(' · ');
+  cur.cpuLabels.forEach((draw, i) => draw((g, w, h) => {
     g.fillStyle = '#d9dde1'; g.fillRect(0, 0, w, h);
     g.fillStyle = '#16181a'; g.font = '600 24px "IBM Plex Mono", monospace'; g.fillText(name, 10, 38);
-    g.font = '400 18px "IBM Plex Mono", monospace'; g.fillText(`CPU ${k + 1} · ${note}`, 10, 70);
+    g.font = '400 18px "IBM Plex Mono", monospace'; g.fillText([`CPU ${i + 1}`, note].filter(Boolean).join(' · '), 10, 70);
   }));
 }
 
@@ -222,6 +222,13 @@ export function mountServer(sv) {
 }
 
 export function stepServer(dt) {
+  // With a live feed the model moves only with what the feed says about this server: it has no per-core, fan or disk figures
+  if (FEED) {
+    const sv = SV.sel;
+    SV.cores.fill(sv.load); SV.temp.fill(sv.has.temp ? sv.temp : 40); SV.rpm = 0; SV.iops = 0;
+    SV.mem = sv.mem; SV.netIn = SV.netOut = sv.net / 2; SV.power = sv.power; SV.tLvl = sv.tLvl; SV.cLvl = sv.cLvl; SV.status = sv.status;
+    return;
+  }
   const sv = SV.sel, r = sv.r, [per, n] = coresOf(sv), avg = [0, 0];
   for (let i = 0; i < n; i++) {
     const tgt = clamp(sv.load * (0.55 + 0.9 * SV.coreBias[i]), 0, 1);
@@ -262,13 +269,13 @@ export function updateServerModel(dt) {
   slotPos(sv, ease(SV.slide), SRV.position);
   if (!SV.open && SV.slide <= 0) { setInstance(sv, true); SV.sel = null; SRV.visible = false; return; }
   const r = sv.r, V = cur, blink = (W.t * 2.5) % 1 < 0.5;
-  if (INV) {   // inventory mode: no simulated figures, so fans, heatsinks and lights stand still
+  if (INV || sv.silent) {   // no figures (inventory mode, or a feed that says nothing about it): fans, heatsinks and lights stand still
     V.psuLeds.forEach(m => m.material.color.copy(PSU_OK));
     V.sinkMats.forEach(m => { m.emissive.setScalar(0); m.emissiveIntensity = 0; });
     V.dimmMats.forEach(m => { m.emissiveIntensity = 0; });
     V.driveLeds.forEach(d => d.m.material.color.copy(LED.off));
     V.nicLeds.forEach(d => d.m.material.color.copy(LED.off));
-    V.frontLed[0].material.color.copy(LED.off); V.frontLed[1].material.color.copy(LED.idle);
+    V.frontLed[0].material.color.copy(LED.off); V.frontLed[1].material.color.copy(INV ? LED.idle : LED.off);
     return;
   }
   V.rotors.forEach((f, i) => { if (!sv.faults.some(x => x.kind === 'fan' && x.k === i)) f.rotation.z += dt * SV.rpm / 1000 * 2.2 * (1 + i * 0.02); });

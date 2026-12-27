@@ -1,29 +1,34 @@
 // HUD: KPI strip, rack panel (Live and Inventory tabs), server panel, legend.
-import { $, COL, STOPS, cssGrad, esc, RACK_KW } from './core.js';
+import { $, COL, STOPS, cssGrad, esc, NO_DATA } from './core.js';
 import { W, G, UI, SV } from './state.js';
 import { racks, iloUrl, DOMAIN, freeCount, highlight, unhighlight } from './racks.js';
-import { fmtGB, fmtMem } from './site.js';
+import { fmtGB, fmtMem, CAB_U, unitsText } from './site.js';
+import { SITE } from './data.js';
 import { describe, rackFaults, SHORT } from './faults.js';
-import { INV } from './mode.js';
+import { INV, FEED } from './mode.js';
 import { CB, serverTag } from './rackcolor.js';
 import { TAB_NOTE } from './colorby.js';
 
 // Set by main.js: open a server (pull it out)
-export const hooks = { open: null };
+// and, where the file can be edited, open the form for a new server at a rack unit (serverform.js)
+export const hooks = { open: null, canEdit: false, add: null };
 
 // A server's rack units, e.g. U3–4, or U7 for a 1U server
 const uSpan = sv => sv.h > 1 ? `U${sv.u}–${sv.u + sv.h - 1}` : `U${sv.u}`;
 const fmtK = v => v >= 1000 ? (v / 1000).toFixed(1) + 'k' : Math.round(v).toString();
+// A figure, or a dash when the live feed does not give it
+const fig = (has, text) => has ? text : '—';
 const lvlClass = l => l === 2 ? 'is-crit' : l === 1 ? 'is-warn' : 'is-ok';
 const statusText = ['OK', 'Warning', 'Critical'], statusClass = ['ok', 'warn', 'crit'];
 const barColor = (v, w, c) => v > c ? COL.crit : v > w ? COL.warn : COL.ok;
 
 function drawSpark(cv, data, o) {
   const w = cv.clientWidth, h = cv.clientHeight;
-  if (!w || !h || data.length < 2) return;
+  if (!w || !h) return;
   const dpr = Math.min(2, window.devicePixelRatio || 1);
   if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
   const g = cv.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h);
+  if (data.length < 2) return;
   let lo = o.min, hi = o.max;
   if (lo == null || hi == null) { lo = Math.min(...data); hi = Math.max(...data); const pad = (hi - lo) * 0.2 || 1; lo -= pad; hi += pad; }
   const X = i => 2 + i / (data.length - 1) * (w - 7);
@@ -34,10 +39,17 @@ function drawSpark(cv, data, o) {
     g.beginPath(); g.moveTo(0, Math.round(Y(o.thr)) + 0.5); g.lineTo(w, Math.round(Y(o.thr)) + 0.5); g.stroke();
     g.setLineDash([]); g.globalAlpha = 1;
   }
-  const trace = () => { g.beginPath(); data.forEach((v, i) => i ? g.lineTo(X(i), Y(v)) : g.moveTo(X(i), Y(v))); };
-  trace(); g.lineTo(X(data.length - 1), h); g.lineTo(X(0), h); g.closePath();
-  g.fillStyle = o.color; g.globalAlpha = 0.14; g.fill(); g.globalAlpha = 1;
-  trace(); g.strokeStyle = o.color; g.lineWidth = 1.4; g.lineJoin = 'round'; g.stroke();
+  // null is a second with no data: the line breaks there
+  for (let a = 0; a < data.length; a++) {
+    if (data[a] === null) continue;
+    let b = a; while (b + 1 < data.length && data[b + 1] !== null) b++;
+    const trace = () => { g.beginPath(); for (let i = a; i <= b; i++) g.lineTo(X(i), Y(data[i])); };
+    trace(); g.lineTo(X(b), h); g.lineTo(X(a), h); g.closePath();
+    g.fillStyle = o.color; g.globalAlpha = 0.14; g.fill(); g.globalAlpha = 1;
+    trace(); g.strokeStyle = o.color; g.lineWidth = 1.4; g.lineJoin = 'round'; g.stroke();
+    a = b;
+  }
+  if (data[data.length - 1] === null) return;
   const lx = X(data.length - 1), ly = Y(data[data.length - 1]);
   g.fillStyle = o.color; g.beginPath(); g.arc(lx, ly, 2.5, 0, Math.PI * 2); g.fill();
 }
@@ -70,17 +82,19 @@ let specFor = null;
 function renderSpecs(sv) {
   specFor = sv;
   const n = sv.rec, m = sv.spec, tag = n.family === 'dell' ? 'Service Tag' : 'Serial';
-  const dpc = m.dimms / (m.channels * m.sockets), per = n.memory.gb / m.dimms;
-  const local = n.localDisks.length ? n.localDisks.map(diskLine).join('<br>') + ` <span>· ${sv.driveTB.toFixed(1)} TB raw${INV ? '' : `, ${Math.round(sv.diskUsed * 100)}% used`}</span>` : '<span>None recorded</span>';
+  const k = n.known, dpc = m.dimms / (m.channels * m.sockets), per = n.memory.gb / m.dimms, none = t => `<span>${t}</span>`;
+  const layout = k.dimms && k.sockets && k.cpu && Number.isInteger(dpc) && dpc <= 2 ? `, ${dpc === 1 ? 'one DIMM' : 'two DIMMs'} on each of ${m.channels} channels per socket` : '';
+  const memory = [k.memory && n.memory.type, k.dimms && (k.memory ? `${m.dimms} × ${fmtMem(per)}${layout}` : `${m.dimms} DIMMs`)].filter(Boolean).map(esc).join(' · ');
+  const local = n.localDisks.length ? n.localDisks.map(diskLine).join('<br>') + ` <span>· ${sv.driveTB.toFixed(1)} TB raw${INV || FEED ? '' : `, ${Math.round(sv.diskUsed * 100)}% used`}</span>` : '<span>None recorded</span>';
   const nics = n.nics.length ? n.nics : [];
   $('sSpecs').innerHTML =
     row('Server', `${esc(sv.host)}.${esc(DOMAIN)} <span>· ${esc(sv.model)} · ${tag} ${esc(sv.serial)}${n.installed ? ' · in service ' + esc(n.installed) : ''}</span>`) +
-    row('Location', `${esc(n.building || '—')} / ${esc(n.room || '—')} <span>· rack ${esc(n.rack)} · ${uSpan(sv)}${n.role ? ' · ' + esc(n.role) : ''}</span>`) +
-    row('Processor', `${esc(sv.cpu)} <span>· ${esc(sv.cpuNote)}</span>`) +
-    row('OS', `${esc(sv.os[0])}${sv.os[1] ? ` <span>· kernel ${esc(sv.os[1])}</span>` : ''}`) +
-    row('Memory', `${fmtMem(n.memory.gb)} ${esc(n.memory.type)} <span>· ${m.dimms} × ${fmtMem(per)}${Number.isInteger(dpc) && dpc <= 2 ? `, ${dpc === 1 ? 'one DIMM' : 'two DIMMs'} on each of ${m.channels} channels per socket` : ''} ${INV ? '' : ' · <b id="spMemUse"></b> in use'}</span>`) +
+    row('Location', `${esc(n.building || '—')} / ${esc(n.room || '—')} <span>· rack ${esc(n.rack)} · ${uSpan(sv)}${k.height ? '' : ' (height not recorded, drawn as 2U)'}${n.role ? ' · ' + esc(n.role) : ''}</span>`) +
+    row('Processor', k.cpu ? `${esc(sv.cpuText)} <span>· ${esc(sv.cpuNote)}</span>` : none('Not recorded')) +
+    row('OS', !n.os ? none('Not recorded') : `${esc(sv.os[0])}${sv.os[1] ? ` <span>· kernel ${esc(sv.os[1])}</span>` : ''}`) +
+    row('Memory', (k.memory ? fmtMem(n.memory.gb) : none('Size not recorded')) + (memory ? ` <span>· ${memory}</span>` : '') + (INV ? '' : ' <span id="spMemUse"></span>')) +
     row('Local disks', local) +
-    row('Attached', n.attachedDisks.length ? n.attachedDisks.map(sanLine).join('<br>') : '<span>None</span>') +
+    row('Attached', n.attachedDisks.length ? n.attachedDisks.map(sanLine).join('<br>') : '<span>None recorded</span>') +
     row('Network', n.ips.length ? n.ips.map(a => `${a.iface ? esc(a.iface) + ' ' : ''}${esc(a.address)} <span>· ${sub([a.vlan !== undefined && a.vlan !== '' ? 'VLAN ' + a.vlan : '', a.gateway && 'gateway ' + a.gateway])}</span>`).join('<br>') : '<span>No addresses recorded</span>') +
     nics.map((c, k) => row(`NIC ${k + 1}`, `${esc(c.name)}${c.switch || c.port ? ` → ${esc([c.switch, c.port].filter(Boolean).join(' '))}` : ''} <span>· ${sub([c.speed && (/\d$/.test(c.speed) ? c.speed + ' GbE' : c.speed), c.bond, c.mac])}</span><em class="bad" id="spLink${k}"></em>`)).join('') +
     row(`OOB (${esc(sv.oobName)})`, sv.ilo || n.oob.port ? `${esc(sv.ilo || 'address not recorded')} <span>· ${sub([[n.oob.switch, n.oob.port].filter(Boolean).join(' '), n.oob.mac])}</span>` : '<span>Not recorded</span>');
@@ -127,21 +141,41 @@ export function updateHud() {
   const upl = racks.length * 33.3;
   $('kNetSub').textContent = upl ? `${Math.round(G.net / upl * 100)}% of ${upl >= 1000 ? (upl / 1000).toFixed(1) + 'T' : Math.round(upl) + 'G'} hall uplinks` : 'no racks';
   $('kPow').innerHTML = Math.round(G.it) + '<small>kW</small>';
-  $('kPowSub').textContent = `of ${(racks.length * RACK_KW).toLocaleString('en-US')} kW provisioned`;
+  const kw = racks.reduce((t, r) => t + r.kw, 0);
+  $('kPowSub').textContent = `of ${kw.toLocaleString('en-US', { maximumFractionDigits: 1 })} kW limit`;
+  // With a live feed, each total says how many servers it covers, and the made-up uplink capacity goes
+  if (FEED) {
+    const all = racks.reduce((t, r) => t + r.servers.length, 0), of = n => `${n} of ${all} servers`;
+    if (!G.n.load) { $('kCpu').textContent = '—'; $('kCpu').className = 'v is-ok'; }
+    if (!G.n.net) $('kNet').textContent = '—';
+    if (!G.n.power) $('kPow').textContent = '—';
+    else $('kPow').innerHTML = G.it.toFixed(G.it < 10 ? 1 : 0) + '<small>kW</small>';
+    $('kNetSub').textContent = G.n.net ? of(G.n.net) : 'no data'; $('kPowSub').textContent = G.n.power ? of(G.n.power) : 'no data';
+  }
   const inL = G.maxIn > 32 ? 2 : G.maxIn > 27 ? 1 : 0;
   $('kIn').innerHTML = G.maxInRack ? G.maxIn.toFixed(1) + '<small>°C</small>' : '—'; $('kIn').className = 'v ' + lvlClass(inL);
-  $('kInSub').textContent = G.maxInRack ? 'at ' + G.maxInRack.id + ' · limit 27 °C' : '';
+  $('kInSub').textContent = G.maxInRack ? 'at ' + G.maxInRack.id + ' · limit 27 °C' : 'no data';
 
   if (SV.open && SV.sel) {
     const sv = SV.sel, tl = t => t > 95 ? 2 : t > 85 ? 1 : 0, m = sv.spec;
     if (specFor !== sv) renderSpecs(sv);
     $('sHost').textContent = sv.host;
     $('sMeta').textContent = `Rack ${sv.r.id} · ${uSpan(sv)} · ${sv.rec.role || sv.r.prof.role}`;
-    if ($('spMemUse')) $('spMemUse').textContent = fmtMem(SV.mem * sv.memGB);
+    if ($('spMemUse')) $('spMemUse').textContent = FEED ? (sv.has.memUsed ? `· ${fmtMem(sv.memUsed)} in use` : '') : m && sv.rec.known.memory ? `· ${fmtMem(SV.mem * sv.memGB)} in use` : '';
     sv.rec.nics.forEach((c, k) => { const el = $('spLink' + k); if (el) el.textContent = k < 2 && sv.r.torDown[k] ? ' · link down' : ''; });
     const fl = $('sFaults'), all = sv.faults.concat(rackFaults(sv.r).filter(f => !f.sv));
     fl.hidden = !all.length; fl.innerHTML = all.map(f => `<li>${describe(f)}</li>`).join('');
     $('sStatus').textContent = statusText[SV.status]; $('sStatus').className = 'pill ' + statusClass[SV.status];
+    if (FEED) {
+      const none = sv.silent;
+      $('sStatus').textContent = none ? 'No data' : statusText[sv.status]; $('sStatus').className = 'pill ' + (none ? 'none' : statusClass[sv.status]);
+      $('sCpuV').textContent = fig(sv.has.load, Math.round(sv.load * 100) + '%'); $('sCpuV').className = lvlClass(sv.cLvl);
+      $('sTL').textContent = 'CPU temp'; $('sT0').textContent = fig(sv.has.temp, sv.temp.toFixed(0) + ' °C'); $('sT0').className = lvlClass(sv.tLvl);
+      $('sMem').textContent = fig(sv.has.memUsed, Math.round(sv.memUsed) + ' GB');
+      $('sNetL').textContent = 'Network'; $('sNet').textContent = fig(sv.has.net, sv.net.toFixed(1) + ' Gb/s');
+      $('sPow').textContent = fig(sv.has.power, Math.round(sv.power) + ' W');
+      return;
+    }
     $('sCoresL').textContent = `Per-core load, ${m.cores * m.sockets} cores`; $('sCoresR').textContent = m.sockets > 1 ? 'CPU0 · CPU1' : 'CPU0';
     $('sCpuV').textContent = Math.round(sv.load * 100) + '%'; $('sCpuV').className = lvlClass(SV.cLvl);
     $('sT0').textContent = SV.temp[0].toFixed(0) + ' °C'; $('sT0').className = lvlClass(tl(SV.temp[0]));
@@ -162,27 +196,32 @@ export function updateHud() {
   if (elevRack !== r) buildElev(r);
   elevBtns.forEach((b, s) => {
     const sv = r.servers[s];
-    b.style.background = cssGrad('load', sv.load);
-    b.setAttribute('aria-label', `Inspect ${sv.host}, CPU ${Math.round(sv.load * 100)}%`);
-    b.title = `${sv.host} · U${sv.u} · CPU ${Math.round(sv.load * 100)}%`;
+    const cpu = sv.has.load ? `CPU ${Math.round(sv.load * 100)}%` : 'no CPU figure';
+    b.style.background = sv.has.load ? cssGrad('load', sv.load) : NO_DATA;
+    b.setAttribute('aria-label', `Inspect ${sv.host}, ${cpu}`);
+    b.title = `${sv.host} · U${sv.u} · ${cpu}`;
   });
   $('rId').textContent = 'Rack ' + r.id;
-  $('rRole').textContent = `${r.prof.role} · Row ${r.row.id}`;
-  $('rStatus').textContent = statusText[r.status]; $('rStatus').className = 'pill ' + statusClass[r.status];
+  // the workload behind the simulation is a guess when no server's role is recorded
+  $('rRole').textContent = `${r.servers.some(sv => sv.rec.role) ? r.prof.role + ' · ' : ''}Row ${r.row.id}`;
+  $('rStatus').textContent = r.silent ? 'No data' : statusText[r.status]; $('rStatus').className = 'pill ' + (r.silent ? 'none' : statusClass[r.status]);
   const cpu = r.load * 100;
-  $('rCpu').textContent = Math.round(cpu) + '%';
+  $('rCpu').textContent = fig(r.has.load, Math.round(cpu) + '%');
   $('rCpuBar').style.width = cpu.toFixed(1) + '%'; $('rCpuBar').style.background = barColor(cpu, 85, 95);
   const memTB = r.servers.reduce((t, sv) => t + sv.memGB, 0) / 1000;
-  $('rMem').textContent = (r.mem * memTB).toFixed(1) + ' of ' + memTB.toFixed(1) + ' TB';
+  $('rMem').textContent = FEED ? fig(r.has.memUsed, fmtMem(r.memUsed) + (r.memOf ? ' of ' + fmtMem(r.memOf) : ''))
+    : r.servers.every(sv => sv.rec.known.memory) ? (r.mem * memTB).toFixed(1) + ' of ' + memTB.toFixed(1) + ' TB' : Math.round(r.mem * 100) + '%';
   $('rElevL').textContent = rackSummary(r);
   $('rMemBar').style.width = (r.mem * 100).toFixed(1) + '%'; $('rMemBar').style.background = barColor(r.mem * 100, 85, 95);
-  $('rIn').textContent = r.inlet.toFixed(1) + ' °C'; $('rIn').className = lvlClass(r.tLvl);
-  $('rEx').textContent = r.exhaust.toFixed(1) + ' °C';
-  $('rPow').textContent = r.power.toFixed(1) + ` / ${RACK_KW} kW`;
-  $('rNet').textContent = r.net.toFixed(1) + ' Gb/s';
+  $('rIn').textContent = fig(r.has.inlet, r.inlet.toFixed(1) + ' °C'); $('rPow').className = lvlClass(r.pLvl); $('rIn').className = lvlClass(r.tLvl);
+  $('rEx').textContent = fig(r.has.exhaust, r.exhaust.toFixed(1) + ' °C');
+  $('rPow').textContent = fig(r.has.power, r.power.toFixed(1)) + ` / ${r.kw} kW`;
+  $('rNet').textContent = fig(r.has.net, r.net.toFixed(1) + ' Gb/s');
   const nOk = r.servers.length - r.svWarn - r.svCrit;
   const nf = rackFaults(r).length;
-  $('rRoll').innerHTML = `<span>Rolled up from <b>${r.servers.length}</b> servers</span><span><b>${nOk}</b> OK</span>` +
+  // with a live feed, only the servers that report count as OK, and partial totals say so
+  const rep = FEED ? r.n.any : r.servers.length, part = FEED && [['CPU', 'load'], ['power', 'power'], ['network', 'net'], ['memory', 'memUsed']].filter(([, k]) => r.n[k] && r.n[k] < r.servers.length).map(([t, k]) => `${t} from ${r.n[k]}`).join(', ');
+  $('rRoll').innerHTML = (FEED ? `<span><b>${rep}</b> of ${r.servers.length} servers reporting</span>` : `<span>Rolled up from <b>${rep}</b> servers</span>`) + (rep ? `<span><b>${nOk - (r.servers.length - rep)}</b> OK</span>` : '') + (part ? `<span>${part}</span>` : '') +
     (r.svWarn ? `<span class="w">${r.svWarn} warning</span>` : '') + (r.svCrit ? `<span class="c">${r.svCrit} critical</span>` : '') +
     (nf ? `<span class="w">${nf} hardware fault${nf > 1 ? 's' : ''}</span>` : '');
   if (!$('rInv').hidden) updateInv(r);
@@ -240,12 +279,12 @@ export function renderLegend() {
     ticks.innerHTML = [16, 26, 36, 46].map((v, i) => `<span style="left:${pct(v)}">${v}${i === 3 ? ' °C' : ''}</span>`).join('');
     return;
   }
-  $('lgNote').textContent = `Server tabs: ${TAB_NOTE[W.mode]}. Red, blinking: critical`;
+  $('lgNote').textContent = `Server tabs: ${TAB_NOTE[W.mode]}. Red, blinking: critical${FEED ? '. Grey: no data' : ''}`;
   const s = STOPS[W.mode];
   const pctMode = W.mode !== 'heat', [lo, hi] = pctMode ? [0, 1] : [18, 33];
   const pct = v => ((v - lo) / (hi - lo) * 100).toFixed(1) + '%';
   bar.style.background = `linear-gradient(90deg, ${s.map(([v, c]) => `${c} ${pct(v)}`).join(', ')})`;
-  const tk = pctMode ? s.map(([v], i) => Math.round(v * 100) + '%' + (W.mode === 'power' && i === s.length - 1 ? ' of 12 kW' : '')) : s.map(([v], i) => v + (i === s.length - 1 ? ' °C' : ''));
+  const tk = pctMode ? s.map(([v], i) => Math.round(v * 100) + '%' + (W.mode === 'power' && i === s.length - 1 ? ' of limit' : '')) : s.map(([v], i) => v + (i === s.length - 1 ? ' °C' : ''));
   ticks.innerHTML = s.map(([v], i) => `<span style="left:${pct(v)}">${tk[i]}</span>`).join('');
 }
 
@@ -266,17 +305,25 @@ function buildInv(r) {
     tb.append(tr); return tr;
   };
   const id = r.id.toLowerCase(), n = r.servers.length;
-  ['a', 'b'].forEach((ab, k) => invRows.push({ kind: 'sw', k, tr: add('U' + (42 - k), `tor-${id}-${ab}`, `ToR switch · 48× 25G + 8× 100G
-${n ? `Ethernet ports → ${n} servers' NIC ${k + 1}` : 'no servers cabled'}`, '', () => highlight(r, 42 - k, 1, -1)) }));
-  add('U40', `pp-${id}`, 'Patch panel · 48-port LC fibre (rear)', '', () => highlight(r, 40, 1, -1));
-  add('U39', `oob-${id}`, `OOB switch · 48× 1GbE (rear)
-${n ? `→ ${n} servers' out-of-band ports` : 'no servers cabled'}`, '', () => highlight(r, 39, 1, -1));
-  // U38 down to U1: each server where its top U is, runs of free U as one "Empty" row
+  // From U42 down: the fixtures in the units this rack reserves, each server where its top U is, and runs of free U as one "Empty" row
   const at = new Map(r.servers.map(sv => [sv.u + sv.h - 1, sv]));
-  for (let u = 38; u >= 1;) {
+  const tor = k => invRows.push({ kind: 'sw', k, tr: add('U' + (42 - k), `tor-${id}-${'ab'[k]}`, `ToR switch · 48× 25G + 8× 100G\n${n ? `Ethernet ports → ${n} servers' NIC ${k + 1}` : 'no servers cabled'}`, '', () => highlight(r, 42 - k, 1, -1)) });
+  const FIXED = {
+    42: () => tor(0), 41: () => tor(1),
+    40: () => add('U40', `pp-${id}`, 'Patch panel · 48-port LC fibre (rear)', '', () => highlight(r, 40, 1, -1)),
+    39: () => add('U39', `oob-${id}`, `OOB switch · 48× 1GbE (rear)\n${n ? `→ ${n} servers' out-of-band ports` : 'no servers cabled'}`, '', () => highlight(r, 39, 1, -1))
+  };
+  for (let u = CAB_U; u >= 1;) {
+    if (r.reserved.has(u) && FIXED[u]) { FIXED[u](); u--; continue; }
+    if (r.reserved.has(u)) {
+      let lo = u; while (lo > 1 && r.reserved.has(lo - 1) && !FIXED[lo - 1]) lo--;
+      const top = u, cnt = top - lo + 1;
+      add(cnt > 1 ? `U${lo}–${top}` : `U${top}`, 'Reserved', 'Kept free of servers', 'empty', () => highlight(r, lo, cnt, 1));
+      u = lo - 1; continue;
+    }
     const sv = at.get(u);
     if (sv) {
-      const tr = add(uSpan(sv), sv.host, `${sv.model} · ${sv.drives}\n${sv.rec.family === 'dell' ? 'Service Tag' : 'Serial'} ${sv.serial} · in service ${sv.installed}` + (INV ? `\n${[sv.rec.ips.map(a => a.address).join(', '), sv.ilo && 'OOB ' + sv.ilo].filter(Boolean).join(' · ') || 'no addresses recorded'}` : ''), 'sv', () => highlight(r, sv.u, sv.h, 1));
+      const tr = add(uSpan(sv), sv.host, `${sv.model}${sv.rec.known.height ? '' : ' · height not recorded'} · ${sv.drives}\n${sv.rec.family === 'dell' ? 'Service Tag' : 'Serial'} ${sv.serial} · in service ${sv.installed}` + (INV ? `\n${[sv.rec.ips.map(a => a.address).join(', '), sv.ilo && 'OOB ' + sv.ilo].filter(Boolean).join(' · ') || 'no addresses recorded'}` : ''), 'sv', () => highlight(r, sv.u, sv.h, 1));
       tr.tabIndex = 0; tr.setAttribute('aria-label', `Pull out ${sv.host}`);
       tr.addEventListener('click', () => hooks.open(sv));
       tr.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); hooks.open(sv); } });
@@ -284,19 +331,29 @@ ${n ? `→ ${n} servers' out-of-band ports` : 'no servers cabled'}`, '', () => h
       u -= sv.h; continue;
     }
     let lo = u;
-    while (lo > 1 && !at.get(lo - 1) && !r.servers.some(s => lo - 1 >= s.u && lo - 1 < s.u + s.h)) lo--;
+    while (lo > 1 && !r.reserved.has(lo - 1) && !at.get(lo - 1) && !r.servers.some(s => lo - 1 >= s.u && lo - 1 < s.u + s.h)) lo--;
     const top = u, cnt = top - lo + 1;
-    add(cnt > 1 ? `U${lo}–${top}` : `U${top}`, 'Empty', `${cnt}U · blanking panel${cnt > 1 ? 's' : ''} fitted`, 'empty', () => highlight(r, lo, cnt, 1));
+    const tr = add(cnt > 1 ? `U${lo}–${top}` : `U${top}`, 'Empty', `${cnt}U free${hooks.canEdit ? ' · click to add a server' : ''}`, hooks.canEdit ? 'empty can' : 'empty', () => highlight(r, lo, cnt, 1));
+    if (hooks.canEdit) {
+      tr.tabIndex = 0; tr.setAttribute('aria-label', `Add a server at U${lo}`);
+      tr.addEventListener('click', () => hooks.add(r, lo));
+      tr.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); hooks.add(r, lo); } });
+    }
     u = lo - 1;
   }
   ['a', 'b'].forEach((ab, k) => invRows.push({ kind: 'pdu', tr: add('0U', `pdu-${id}-${ab}`, 'Vertical PDU · 3-phase · 22 kW (rear)', '', () => highlight(r, 1, 42, -1, (k ? 1 : -1) * 0.278, 0.04)) }));
-  const tot = add('', 'Rack total', `${n} servers + 2 switches`, 'tot', () => highlight(r, 1, 42, 1));
+  const tot = add('', 'Rack total', `${n} server${n === 1 ? '' : 's'}${FEED ? '' : ` + ${r.tor.filter(Boolean).length} switches`}`, 'tot', () => highlight(r, 1, 42, 1));
   tot.querySelector('b').style.color = 'var(--cold)';
   invRows.push({ kind: 'tot', tr: tot });
-  const cores = r.servers.reduce((t, sv) => t + sv.spec.cores * sv.spec.sockets, 0), ram = r.servers.reduce((t, sv) => t + sv.memGB, 0) / 1000;
-  const disk = r.servers.reduce((t, sv) => t + sv.driveTB, 0), san = r.servers.reduce((t, sv) => t + sv.rec.attachedDisks.reduce((a, d) => a + (d.sizeGB || 0) * d.count, 0), 0) / 1000;
-  $('invSum').innerHTML = `<b>${n}</b> servers · <b>${cores.toLocaleString('en-US')}</b> cores · <b>${ram.toFixed(1)} TB</b> RAM · <b>${disk.toFixed(0)} TB</b> local disk` + (san ? ` · <b>${san.toFixed(0)} TB</b> attached` : '') + '<br>' +
-    `<b>2</b> ToR switches · <b>1</b> OOB switch · <b>2</b> PDUs · <b>1</b> patch panel · <b>${freeCount(r)}U</b> free of 42U`;
+  // Totals count only what is recorded, and say so when some servers' figures are missing
+  const sum = (known, f) => { const l = r.servers.filter(known); return { n: l.length, t: l.reduce((t, sv) => t + f(sv), 0) }; };
+  const cores = sum(sv => sv.rec.known.cores && sv.rec.known.sockets, sv => sv.spec.cores * sv.spec.sockets), ram = sum(sv => sv.rec.known.memory, sv => sv.memGB);
+  const disk = sum(sv => sv.rec.localDisks.length, sv => sv.driveTB), san = r.servers.reduce((t, sv) => t + sv.rec.attachedDisks.reduce((a, d) => a + (d.sizeGB || 0) * d.count, 0), 0) / 1000;
+  const total = (s, text, what) => s.n ? ` · <b>${text}</b> ${what}${s.n < n ? ` (${s.n} of ${n} recorded)` : ''}` : n ? ` · ${what} not recorded` : '';
+  const fixed = [r.tor.filter(Boolean).length && `<b>${r.tor.filter(Boolean).length}</b> ToR switch${r.tor.every(Boolean) ? 'es' : ''}`, r.oob && '<b>1</b> OOB switch', '<b>2</b> PDUs', r.patch && '<b>1</b> patch panel'].filter(Boolean).join(' · ');
+  $('invSum').innerHTML = `<b>${n}</b> server${n === 1 ? '' : 's'}` + total(cores, cores.t.toLocaleString('en-US'), 'cores') + total(ram, (ram.t / 1000).toFixed(1) + ' TB', 'RAM') + total(disk, disk.t.toFixed(disk.t < 10 ? 1 : 0) + ' TB', 'local disk') + (san ? ` · <b>${san.toFixed(0)} TB</b> attached` : '') + '<br>' +
+    `<b>${freeCount(r)}U</b> free of ${r.usable}U · limit <b>${r.kw} kW</b> · ${r.reserved.size ? `U${unitsText([...r.reserved], '–')} reserved` : 'no units reserved'}<br>` +
+    fixed + (SITE.demo ? '' : ' <span title="The site file lists servers only">(standard fit-out, not from your file)</span>');
 }
 function updateInv(r) {
   if (INV) return;
@@ -305,9 +362,11 @@ function updateInv(r) {
     const c = row.tr.cells;
     if (row.kind === 'sv') {
       const sv = row.sv;
-      c[2].innerHTML = `<span class="dot ${statusClass[sv.status]}"></span>${Math.round(sv.load * 100)}%`;
-      c[3].textContent = Math.round(sv.power) + ' W';
+      c[2].innerHTML = `<span class="dot ${sv.silent ? 'none' : statusClass[sv.status]}"></span>${fig(sv.has.load, Math.round(sv.load * 100) + '%')}`;
+      c[3].textContent = fig(sv.has.power, Math.round(sv.power) + ' W');
       row.tr.querySelector('.flt').textContent = sv.faults.map(f => SHORT[f.kind](f.k)).join(' · ');
+    } else if (FEED && row.kind !== 'tot') {   // the feed has no switch or PDU figures
+      c[2].textContent = c[3].textContent = '—';
     } else if (row.kind === 'sw') {
       const down = r.torDown[row.k];
       c[2].innerHTML = down ? '<span class="dot crit"></span>DOWN' : (r.net / 2).toFixed(1) + ' Gb/s';
@@ -317,8 +376,8 @@ function updateInv(r) {
       c[2].textContent = Math.round(r.power / 2 / 22 * 100) + '%';
       c[3].textContent = (r.power / 2).toFixed(2) + ' kW';
     } else {
-      c[2].innerHTML = `<span class="dot ${statusClass[r.status]}"></span>${Math.round(r.load * 100)}%`;
-      c[3].textContent = r.power.toFixed(2) + ' kW';
+      c[2].innerHTML = `<span class="dot ${r.silent ? 'none' : statusClass[r.status]}"></span>${fig(r.has.load, Math.round(r.load * 100) + '%')}`;
+      c[3].textContent = fig(r.has.power, r.power.toFixed(2) + ' kW');
     }
   }
 }

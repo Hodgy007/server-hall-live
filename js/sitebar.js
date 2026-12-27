@@ -5,7 +5,7 @@ import { SITE, HALL, HALL_SERVERS, RAW } from './data.js';
 import { parseServers, applyServers } from './csv.js';
 import { choose } from './choose.js';
 import { loadSite } from './site.js';
-import { putLocal, clearLocal } from './store.js';
+import { putLocal, clearLocal, canUndo, undoEdit } from './store.js';
 import { racks } from './racks.js';
 
 // Go to another hall, optionally straight to a rack or host in it
@@ -36,13 +36,26 @@ export function goHall(id, hash) {
   document.title = `${HALL.room} · Server Hall Live`;
 }
 
+// Edits made in this browser are nowhere else until they are downloaded, so ask before anything replaces them
+async function mayDiscard(what) {
+  return !SITE.source.edited || await choose('Discard your edits?', `${SITE.source.name} has edits that are only in this browser. If you ${what} they are gone; use Download file first to keep them.`, [{ id: 'yes', label: 'Discard edits' }]) === 'yes';
+}
+
 // ---------- Where the data came from ----------
 {
   const src = SITE.source;
   $('srcLine').textContent = SITE.demo ? (src.kind === 'browser' ? `Demo hall (${src.name} has no halls)` : 'Demo hall · load a site file to show yours')
-    : src.kind === 'browser' ? `From ${src.name}, loaded in this browser` : `From ${src.name}`;
+    : src.kind === 'browser' ? `From ${src.name}, ${src.edited ? 'edited' : 'loaded'} in this browser` : `From ${src.name}`;
   $('srcReset').hidden = src.kind !== 'browser';
-  $('srcReset').addEventListener('click', () => clearLocal().then(() => location.reload()));
+  $('srcReset').addEventListener('click', async () => { if (await mayDiscard('go back to the server file')) clearLocal().then(() => location.reload()); });
+  // Edits live in this browser only: the download is how they reach data/hall.json and everyone else
+  $('srcSave').hidden = !src.edited;
+  $('srcSave').addEventListener('click', () => {
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(RAW, null, 1)], { type: 'application/json' }));
+    a.download = src.name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  });
+  if (src.edited) canUndo().then(yes => { $('srcUndo').hidden = !yes; });
+  $('srcUndo').addEventListener('click', () => undoEdit().then(() => location.reload()));
 }
 
 // ---------- Problems in the data ----------
@@ -65,7 +78,7 @@ async function takeCsv(file, text) {
   if (!res.records.length) { await choose(`${file.name} has no servers`, 'No rows with a hostname were found.', [], res.problems, 'Close'); return; }
   const hasHalls = !SITE.demo && SITE.halls.length > 0, n = res.records.length;
   const jsonName = SITE.source.kind === 'browser' && /\.json$/i.test(SITE.source.name) ? SITE.source.name : 'hall.json';
-  const save = async site => { await putLocal(jsonName, JSON.stringify(site, null, 1)); reload(); };
+  const save = async site => { await putLocal(jsonName, JSON.stringify(site, null, 1), SITE.source.edited); reload(); };
   if (!hasHalls) {
     const go = await choose(`${n} server${n === 1 ? '' : 's'} read from ${file.name}`, 'This site has no halls yet, so the layout editor opens next, with an empty hall for each building and room in the list, to place their racks.', [{ id: 'edit', label: 'Open the layout editor', primary: true }], res.problems);
     if (!go) return;
@@ -86,6 +99,7 @@ async function take(file) {
   try { raw = JSON.parse(text); } catch (e) { alert(`${file.name} is not valid JSON: ${e.message}`); return; }
   const site = loadSite(raw);
   if (!site.demo && !site.halls.some(h => h.grid.racks.length)) { alert(`${file.name} has halls but no racks in their grids, so there is nothing to show.`); return; }
+  if (!await mayDiscard(`load ${file.name}`)) return;
   await putLocal(file.name, text);
   const q = new URLSearchParams(location.search); q.delete('hall');
   location.href = `${location.pathname}${q.size ? '?' + q : ''}`;

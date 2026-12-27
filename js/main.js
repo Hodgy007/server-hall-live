@@ -12,13 +12,14 @@ import { step } from './sim.js';
 import { updateVisuals } from './visuals.js';
 import { flyHall, flyRack, flyServer, updateCam, setOrbit, releaseCut } from './camera.js';
 import { hooks, updateHud, updateSparks, drawCores, renderLegend } from './hud.js';
-import { live, fresh } from './live.js';
+import { liveStatus } from './live.js';
 import { render, resizePost } from './post.js';
 import { SITE, HALL, SITE_HOSTS } from './data.js';
 import { goHall } from './sitebar.js';
 import { initAttention } from './attention.js';
 import { initCapacity } from './capacity.js';
-import { INV } from './mode.js';
+import { INV, FEED } from './mode.js';
+import './serverform.js';
 import { initFinder } from './finder.js';
 import { initTable } from './table.js';
 import { initPlan } from './plan.js';
@@ -128,9 +129,9 @@ canvas.addEventListener('pointermove', e => {
     const sv = hit.sv, r = UI.hovered;
     tip.innerHTML = hit.close ? `<b>${esc(SV.sel.host)}</b>click to push back in`
       : INV ? (sv && !hit.focus ? `<b>${esc(sv.host)}</b>U${sv.u} · ${esc(sv.model)} · click to pull out`
-        : `<b>${esc(r.id)}</b>${r.servers.length} servers · ${r.servers.reduce((t, x) => t + x.h, 0)}U of 38 used` + (UI.cutRack === r ? '' : ' · click to view the front'))
-      : sv && !hit.focus ? `<b>${esc(sv.host)}</b>U${sv.u} · CPU ${Math.round(sv.load * 100)}% · click to pull out`
-      : `<b>${r.id}</b>CPU ${Math.round(r.load * 100)}% · inlet ${r.inlet.toFixed(1)} °C · ${r.power.toFixed(1)} of 12 kW` + (UI.cutRack === r ? '' : ' · click to view the front');
+        : `<b>${esc(r.id)}</b>${r.servers.length} servers · ${r.servers.reduce((t, x) => t + x.h, 0)}U of ${r.usable} used` + (UI.cutRack === r ? '' : ' · click to view the front'))
+      : sv && !hit.focus ? `<b>${esc(sv.host)}</b>U${sv.u} · ${sv.has.load ? `CPU ${Math.round(sv.load * 100)}%` : 'no data'} · click to pull out`
+      : `<b>${esc(r.id)}</b>${[r.has.load && `CPU ${Math.round(r.load * 100)}%`, r.has.inlet && `inlet ${r.inlet.toFixed(1)} °C`, r.has.power && `${r.power.toFixed(1)} of ${r.kw} kW`].filter(Boolean).join(' · ') || 'no data'}` + (UI.cutRack === r ? '' : ' · click to view the front');
     const x = Math.min(e.clientX + 14, window.innerWidth - tip.offsetWidth - 8);
     tip.style.left = x + 'px'; tip.style.top = (e.clientY + 16) + 'px';
   } else tip.hidden = true;
@@ -225,7 +226,9 @@ $('hallView').addEventListener('click', hallView);
 
 // ---------- Header chip: live feed or simulation ----------
 function syncChip() {
-  $('liveChip').textContent = live.enabled && live.at && fresh(live) ? `Live data · ${live.servers} of ${allServers.length} servers` : 'Simulated telemetry';
+  const s = liveStatus(), el = $('liveChip');
+  if (el.textContent !== s.text) el.textContent = s.text;
+  el.title = s.title; el.classList.toggle('bad', s.bad);
 }
 
 // ---------- Find: hostname, rack, serial, IP, MAC, model, make, role, OS (finder.js) ----------
@@ -234,12 +237,13 @@ $('printElev').addEventListener('click', () => { if (UI.selected) printElevation
 // Mode: shown in the header, with a link to switch it for this visit (?mode=)
 {
   const b = $('modeBtn'), other = INV ? 'monitoring' : 'inventory';
-  b.textContent = INV ? 'Show simulated monitoring' : 'Back to inventory mode';
-  b.title = INV ? 'Show the simulated CPU, temperature and power figures, status lights and the attention list' : 'Hide everything driven by simulated figures';
+  b.textContent = INV ? (SITE.telemetry && SITE.telemetry.url ? 'Show live monitoring' : 'Show simulated monitoring') : 'Back to inventory mode';
+  b.title = INV ? 'Show the CPU, temperature and power figures, status lights and the attention list' : 'Hide the CPU, temperature and power figures';
   b.addEventListener('click', () => { const q = new URLSearchParams(location.search); q.set('mode', other); location.href = `${location.pathname}?${q}${location.hash}`; });
 }
 
 document.addEventListener('keydown', e => {
+  if (document.querySelector('dialog[open]')) return;   // a form or question is open: its keys are its own
   const typing = /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);
   if (table.isOpen() && e.key !== 'Escape') return;   // the inventory table is a dialog: its keys are its own
   // Esc: leave the search box, push a server back in, or (with nothing open) reset the view
@@ -290,12 +294,13 @@ function resize() {
 }
 window.addEventListener('resize', resize);
 if (window.innerWidth <= 720) { $('opsBox').open = false; setRackMin(true); }
+else if (!INV && window.innerHeight <= 800) $('opsBox').open = false;   // a short window: leave the hall room
 
 // Reflections, the baked fixture light and the rack-view cut for everything built so far (lights.js)
 prepare(scene);
 
 // ---------- Boot: pre-run two minutes of telemetry so trends are populated ----------
-if (!INV) for (let i = 0; i < 480; i++) step(0.25);
+if (!INV) for (let i = 0; i < (FEED ? 1 : 480); i++) step(0.25);   // (a live feed has no past to show)
 if (INV) { W.mode = 'fill'; pk.pts.visible = false; }
 renderLegend();
 UI.selected = byId.A03 || racks[0] || null;
@@ -325,7 +330,7 @@ function frame(now) {
   if (SV.open && !INV) drawCores();
   hudAcc += dt;
   if (hudAcc > 0.2) { hudAcc = 0; updateHud(); }
-  if (W.sampled) { W.sampled = false; if (!INV) { updateSparks(); syncChip(); updateAttention(); } }
+  if (W.sampled) { W.sampled = false; if (!INV) { updateSparks(); syncChip(); updateAttention(); plan.refresh(); } }
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);

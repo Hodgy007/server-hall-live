@@ -2,7 +2,7 @@
 // Racks take the colours of the colour mode (banded by their mix when they hold more than one kind of server) and dim
 // for the rack filter; click or press Enter on one to open it in 3D.
 // Wheel or the +/− buttons zoom, drag pans, Fit puts the whole hall back.
-import { THREE, $, grad, modeValue, TILE, ROOM, RACK_W, RACK_D } from './core.js';
+import { THREE, $, lc, grad, modeValue, NO_DATA, TILE, ROOM, RACK_W, RACK_D } from './core.js';
 import { HALL, LAYOUT } from './data.js';
 import { W } from './state.js';
 import { racks, byId } from './racks.js';
@@ -12,7 +12,7 @@ import { CB, rackLook } from './rackcolor.js';
 const NS = 'http://www.w3.org/2000/svg';
 const el = (tag, attrs = {}, parent) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (parent) parent.append(e); return e; };
 const css = c => '#' + new THREE.Color().copy(c).convertLinearToSRGB().getHexString();
-const tmp = new THREE.Color();
+const tmp = new THREE.Color(), noneC = lc(NO_DATA);
 // "A01" → ["A", "01"]; anything without a letter prefix and a number stays on one line
 const split = id => { const m = /^([A-Za-z]+[-_ ]?)(\d+)$/.exec(id); return m && id.length <= 6 ? [m[1], m[2]] : [id]; };
 
@@ -52,7 +52,7 @@ export function initPlan({ openRack, onChange }) {
     for (const [r, g] of groups) {
       const dim = !!CB.hits && !CB.hits.has(r);
       let col;
-      if (INV) col = rackLook(r).col; else grad(W.mode, modeValue(W.mode, r), tmp), col = tmp;
+      if (INV) col = rackLook(r).col; else { const v = modeValue(W.mode, r); col = v === null ? tmp.copy(noneC) : grad(W.mode, v, tmp); }
       g.querySelector('rect').setAttribute('fill', css(col));
       g.classList.toggle('dim', dim);
       // a rack of mixed servers is banded by what it holds, from its front to its rear in the legend's order

@@ -132,9 +132,14 @@ function apply(c, r) {
   }
   h.cells[r][c] = tool;
 }
+// A rack's own limits (rackLimits in the file) follow its name, or go with it
+function moveLimits(h, from, to) {
+  const own = Object.keys(h.rackLimits || {}).find(x => x.toUpperCase() === from); if (!own) return;
+  const lim = { ...h.rackLimits }, v = lim[own]; delete lim[own]; if (to) lim[to] = v; h.rackLimits = lim;
+}
 function removeRack(h, k) {
   h.cells[k.row][k.col] = '.'; h.cells[k.row - k.face][k.col] = '.';
-  h.racks.splice(h.racks.indexOf(k), 1); if (sel && sel.k === k) sel = null;
+  h.racks.splice(h.racks.indexOf(k), 1); moveLimits(h, k.id); if (sel && sel.k === k) sel = null;
 }
 const cellOf = e => {
   const z = +$('zoom').value, b = cv.getBoundingClientRect(), c = Math.floor((e.clientX - b.left - PAD) / z), r = Math.floor((e.clientY - b.top - PAD) / z), h = halls[cur];
@@ -162,7 +167,7 @@ function renameRack(k, to) {
   if (h.racks.some(x => x !== k && x.id === to)) { say(`There is already a rack ${to} in this hall.`); return; }
   snapshot();
   for (const s of site.servers) if (String(s.rack).toUpperCase() === k.id && inHall(s, h)) s.rack = to;
-  k.id = to; refresh(true);
+  moveLimits(h, k.id, to); k.id = to; refresh(true);
 }
 function turnRack(k) {
   const h = halls[cur]; snapshot();
@@ -247,7 +252,7 @@ $('download').addEventListener('click', () => {
   a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 });
 $('toViewer').addEventListener('click', async () => {
-  await putLocal(fileName, text());
+  await putLocal(/\.json$/i.test(fileName) ? fileName : 'hall.json', text(), true);
   location.href = `index.html?hall=${encodeURIComponent(hallId(halls[cur]))}`;
 });
 $('openFile').addEventListener('click', () => $('fileIn').click());

@@ -41,11 +41,11 @@ export const STOPS = {
   // thermal camera, °C: the "ironbow" palette of infrared cameras
   ir: [[16, '#08001a'], [20.5, '#2d0b6b'], [26.5, '#8a1c84'], [32.5, '#d8433b'], [38.5, '#f89a1c'], [43, '#fde16a'], [46, '#fffbe6']]
 };
-// Each rack's power budget (what its PDUs and the busway tap are provisioned for)
-export const RACK_KW = 12;
-// The value a rack is coloured by, and how tall its light column stands (0–1), for each colour mode
-export const modeValue = (mode, r) => mode === 'load' ? r.load : mode === 'power' ? r.power / RACK_KW : r.inlet;
-export const modeHeight = (mode, r) => mode === 'load' ? r.load : mode === 'power' ? Math.min(1, r.power / RACK_KW) : Math.max(0, Math.min(1, (r.inlet - 16) / 18));
+// The value a rack is coloured by (null when a live feed does not report it), and how tall its light column stands (0–1),
+// for each colour mode. Power is against the rack's own limit (r.kw).
+export const modeValue = (mode, r) => mode === 'load' ? (r.has.load ? r.load : null) : mode === 'power' ? (r.has.power ? r.power / r.kw : null) : r.has.inlet ? r.inlet : null;
+export const modeHeight = (mode, r) => { const v = modeValue(mode, r); return v === null ? 0 : mode === 'heat' ? Math.max(0, Math.min(1, (v - 16) / 18)) : Math.min(1, v); };
+export const NO_DATA = '#34414c';   // racks and servers with no figure to colour
 export const LST = {}; const CST = {};
 for (const k in STOPS) { LST[k] = STOPS[k].map(([v, h]) => [v, lc(h)]); CST[k] = STOPS[k].map(([v, h]) => [v, new THREE.Color(h)]); }
 export function gradIn(s, v, out) {
@@ -122,7 +122,7 @@ export function broadPunctualSpec(shader, rough) {
 export { RACK_W, RACK_H, RACK_D, TILE, KINDS } from './site.js';
 export const { ROOM, rows: ROWS, cold: COLD, hot: HACS, trayX: TRAY_X } = LAYOUT;
 export const TRAY_Y = 2.75;   // overhead trays; the spine runs along x = TRAY_X
-// 42U cabinets at true scale (1U = 44.5 mm): servers in U1–38, OOB switch U39, patch panel U40, ToR switches U41–42
+// 42U cabinets at true scale (1U = 44.5 mm): OOB switch U39, patch panel U40, ToR switches U41–42 where those units are reserved, servers in the rest
 export const U = 0.0445, U0 = 0.075, U_TOP = U0 + 42 * U, FRONT = RACK_D / 2;
 export const uY = (u, h) => U0 + (u - 1 + h / 2) * U;   // centre height of a device at U u, h units tall
 export const plateH = h => h * U - (h === 1 ? 0.0012 : 0.0016);   // a device face, h units tall, less the gap to its neighbours

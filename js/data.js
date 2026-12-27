@@ -6,7 +6,7 @@ import { getLocal } from './store.js';
 const local = await getLocal();
 let raw = null, source = { kind: 'server', name: 'data/hall.json' }, loadError = null;
 if (local) {
-  try { raw = JSON.parse(local.text); source = { kind: 'browser', name: local.name, at: local.at }; }
+  try { raw = JSON.parse(local.text); source = { kind: 'browser', name: local.name, at: local.at, edited: !!local.edited }; }
   catch (e) { loadError = `The file in this browser (${local.name}) is not valid JSON: ${e.message}`; }
 }
 if (!raw) {
